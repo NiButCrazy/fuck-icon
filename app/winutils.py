@@ -3,10 +3,22 @@
 import ctypes
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from app.applog import log
-from app.config import PROJECT_DIR
+from app.config import BACKUP_ROOT, PROJECT_DIR
+
+
+def new_backup_stamp():
+    """返回 backup/ 下一个不冲突的时间戳目录（尚未创建）。"""
+    base = datetime.now().strftime("%Y%m%d_%H%M%S")
+    candidate = BACKUP_ROOT / base
+    n = 1
+    while candidate.exists():
+        candidate = BACKUP_ROOT / f"{base}_{n}"
+        n += 1
+    return candidate
 
 
 def is_admin():

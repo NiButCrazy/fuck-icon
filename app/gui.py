@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox, scrolledtext, ttk
 
 from app.applog import LOG_PATH, log, log_queue
 from app.config import (
+    CONFIGS_DIR,
     DEFAULT_HTML_ICO,
     DEFAULT_ICON_SRC,
     DEFAULT_VSCODE_DIR,
@@ -26,6 +27,7 @@ from app.config import (
 from app.errors import ActionError
 from app.html_assoc import apply_html_icon, detect_html_handler
 from app.preview import PIL_AVAILABLE, load_icon_photo
+from app.resource_patch import apply_resource_config, list_configs, load_resource_config
 from app.vscode_icons import apply_vscode_icons, resolve_win32_dir
 
 
@@ -51,8 +53,8 @@ class App:
         self._html_photo = None
 
         root.title("图标替换工具 - 去他妈的微软式图标")
-        root.geometry("820x680")
-        root.minsize(760, 620)
+        root.geometry("880x880")
+        root.minsize(780, 720)
         root.report_callback_exception = self._on_callback_error
 
         self.container = ttk.Frame(root)
@@ -61,6 +63,10 @@ class App:
         self._build_main_page()
         self._build_log_page()
         self.show_main()
+
+        # 按主页内容所需的最小尺寸定型，避免大窗口留白；切换日志页时窗口不跳动
+        self.root.update_idletasks()
+        self.root.geometry(f"{self.root.winfo_reqwidth()}x{self.root.winfo_reqheight()}")
 
         self.root.after(200, self._pump_logs)
         root.deiconify()
@@ -178,6 +184,31 @@ class App:
         btn2.grid(row=3, column=0, columnspan=5, pady=(0, 10))
         self.action_buttons.append(btn2)
 
+        lf3 = ttk.LabelFrame(frame, text=" 3. 自定义资源替换（配置模板） ")
+        lf3.pack(fill="x", padx=10, pady=(10, 0))
+        lf3.columnconfigure(1, weight=1)
+
+        ttk.Label(lf3, text="配置文件：").grid(row=0, column=0, sticky="e", padx=(8, 4), pady=4)
+        self.config_var = tk.StringVar()
+        self.config_combo = ttk.Combobox(lf3, textvariable=self.config_var, values=[])
+        self.config_combo.grid(row=0, column=1, sticky="ew", pady=4)
+        ttk.Button(lf3, text="浏览…", command=self._browse_config).grid(row=0, column=2, padx=4, pady=4)
+        self.config_check = ttk.Label(lf3, text="", foreground="gray")
+        self.config_check.grid(row=0, column=3, sticky="w", padx=(0, 8))
+
+        self.config_preview = scrolledtext.ScrolledText(
+            lf3, height=4, state="disabled", wrap="word", font=("Consolas", 9)
+        )
+        self.config_preview.grid(row=1, column=0, columnspan=4, sticky="ew", padx=8, pady=(0, 4))
+
+        config_btns = ttk.Frame(lf3)
+        config_btns.grid(row=2, column=0, columnspan=4, pady=(0, 8))
+        ttk.Button(config_btns, text="刷新列表", command=self._refresh_config_list).pack(side="left")
+        ttk.Button(config_btns, text="打开配置目录", command=self._open_configs_dir).pack(side="left", padx=(6, 0))
+        btn3 = ttk.Button(config_btns, text="执行所选配置", command=lambda: self._run_action(self._do_apply_config))
+        btn3.pack(side="left", padx=(6, 0))
+        self.action_buttons.append(btn3)
+
         status = ttk.Frame(frame)
         status.pack(fill="x", side="bottom", padx=10, pady=8)
         self.admin_label = ttk.Label(
@@ -196,12 +227,14 @@ class App:
         self.vscode_var.trace_add("write", lambda *_: self.root.after(80, self._update_target_display))
         self.vscode_var.trace_add("write", lambda *_: self.root.after(80, self._update_checks))
         self.html_ico_var.trace_add("write", lambda *_: self.root.after(80, self._update_ico_display))
+        self.config_var.trace_add("write", lambda *_: self.root.after(150, self._update_config_display))
 
         self._refresh_icon_list()
         self._update_checks()
         self._update_target_display()
         self._update_ico_display()
         self._update_handler_display(True)
+        self._refresh_config_list()
 
     def _browse_dir(self, var: tk.StringVar):
         cur = var.get().strip()
@@ -340,6 +373,69 @@ class App:
         if log_result:
             log.info("当前 .html 接管软件：%s（ProgId: %s，来源：%s）", name, progid, source)
 
+    def _refresh_config_list(self):
+        paths = [str(p) for p in list_configs()]
+        self.config_combo.configure(values=paths)
+        if paths and not self.config_var.get().strip():
+            self.config_var.set(paths[0])
+        self._update_config_display()
+
+    def _update_config_display(self, log_result=False):
+        raw = self.config_var.get().strip()
+        if not raw:
+            self._set_check(self.config_check, "none", "—")
+            self._set_config_preview("未选择配置文件。可在 configs 目录放置 JSON 配置，或点击「浏览…」。")
+            return
+        try:
+            config = load_resource_config(raw)
+        except ActionError as exc:
+            self._set_check(self.config_check, "bad", "✘ 配置无效")
+            self._set_config_preview(str(exc))
+            if log_result:
+                log.error("配置校验失败：%s", exc)
+            return
+        self._set_check(self.config_check, "ok", f"✔ 有效（{len(config['tasks'])} 个任务）")
+        lines = []
+        if config["description"]:
+            lines.append(config["description"])
+        for idx, task in enumerate(config["tasks"], 1):
+            extra = f"（{task['description']}）" if task["description"] else ""
+            if task["kind"] == "resource":
+                action = "" if task["action"] == "addoverwrite" else f" [{task['action']}]"
+                lines.append(
+                    f"{idx}. [{task['type']}] {task['name']}{action} ← "
+                    f"{task['source'].name} → {task['target']}{extra}"
+                )
+            else:
+                lines.append(f"{idx}. [{task['kind']}] ← {task['source']} → {task['target']}{extra}")
+        self._set_config_preview("\n".join(lines))
+        if log_result:
+            log.info("配置「%s」校验通过：%d 个任务", config["name"], len(config["tasks"]))
+
+    def _set_config_preview(self, text: str):
+        self.config_preview.configure(state="normal")
+        self.config_preview.delete("1.0", "end")
+        self.config_preview.insert("1.0", text)
+        self.config_preview.configure(state="disabled")
+
+    def _browse_config(self):
+        initial = str(CONFIGS_DIR) if CONFIGS_DIR.is_dir() else str(PROJECT_DIR)
+        chosen = filedialog.askopenfilename(
+            initialdir=initial,
+            filetypes=[("JSON 配置", "*.json"), ("所有文件", "*.*")],
+            parent=self.root,
+        )
+        if chosen:
+            self.config_var.set(os.path.normpath(chosen))
+
+    def _open_configs_dir(self):
+        try:
+            CONFIGS_DIR.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(CONFIGS_DIR))
+        except OSError as exc:
+            log.error("打开配置目录失败：%s", exc)
+            messagebox.showerror("打开失败", f"无法打开配置目录：{exc}", parent=self.root)
+
     # ---------- 日志子页 ----------
 
     def _build_log_page(self):
@@ -360,13 +456,11 @@ class App:
         self.log_text.pack(fill="both", expand=True, padx=10, pady=(0, 10))
 
     def show_main(self):
-        if self.log_frame.winfo_ismapped():
-            self.log_frame.pack_forget()
+        self.log_frame.pack_forget()
         self.main_frame.pack(fill="both", expand=True)
 
     def show_log(self):
-        if self.main_frame.winfo_ismapped():
-            self.main_frame.pack_forget()
+        self.main_frame.pack_forget()
         self.log_frame.pack(fill="both", expand=True)
         self._flush_and_scroll()
 
@@ -492,6 +586,22 @@ class App:
             messagebox.showwarning("一键替换完成（含失败项）", text + "\n\n详情见日志页面。", parent=self.root)
         else:
             messagebox.showinfo("一键替换完成", text, parent=self.root)
+
+    def _do_apply_config(self):
+        try:
+            level, msg = apply_resource_config(self.config_var.get())
+        except ActionError as exc:
+            log.error("%s", exc)
+            messagebox.showerror("无法执行", str(exc), parent=self.root)
+            return
+        except Exception as exc:
+            log.exception("执行资源替换配置时发生未预期错误")
+            messagebox.showerror("发生错误", f"未预期错误：{exc}\n详见日志页面。", parent=self.root)
+            return
+        if level == "warn":
+            messagebox.showwarning("配置执行完成（含失败/警告项）", msg, parent=self.root)
+        else:
+            messagebox.showinfo("配置执行完成", msg, parent=self.root)
 
     # ---------- 全局异常兜底 ----------
 

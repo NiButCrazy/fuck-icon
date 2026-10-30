@@ -5,26 +5,34 @@
 
 ## 1. 项目简介
 
-Windows 11 小工具（tkinter GUI + CLI），两个功能：
+Windows 11 小工具（tkinter GUI + CLI），三个功能：
 
 1. **替换 VSCode 图标**：把备份图标目录 `E:\备份文件\vsc 图标` 下的全部文件覆盖到
    VSCode 的 win32 资源目录。目标目录从 `Code.VisualElementsManifest.xml` 动态解析，
    覆盖前自动备份原文件，先用 `default.ico` 快速比对决定是否跳过。
 2. **替换 .html 文件图标与描述**：自动检测 `.html` 当前由什么软件接管（当前是
    Edge 的 `MSEdgeHTM`），改写注册表里该 ProgId 的 `DefaultIcon` 与默认值（文件描述）。
+3. **自定义资源替换 + 简单文件图标替换（配置模板）**：读取 `configs/*.json`。
+   资源任务调用外部的「图标杀手.exe」（Resource Hacker 5.2.8）批量替换 exe/dll 内嵌资源
+   （图标组 ICONGROUP、位图 BITMAP 等）；简单任务只需 `dist` + `source`，支持单文件覆盖
+   （type=file）和整目录图标覆盖（type=dir）。每个目标先备份，写入后尽量回读校验。
 
-两个动作写目标位置都需要管理员权限（VSCode 目录 ACL 只给 Users 读权限；HKLM 写入）。
+三个动作写目标位置都需要管理员权限（VSCode 目录 ACL 只给 Users 读权限；HKLM 写入；
+Program Files 下的软件文件）。
 
 ## 2. 运行方式与依赖
 
 ```
-python main.py        打开 GUI（未提权先弹窗询问，同意后以管理员重启自身）
-python main.py all    命令行一键全部替换（自动请求 UAC，完成后在终端回显日志）
+python main.py                       打开 GUI（未提权先弹窗询问，同意后以管理员重启自身）
+python main.py all                   命令行一键全部替换（VSCode + HTML，自动请求 UAC）
+python main.py config <配置文件>     按 JSON 配置模板批量替换软件资源（自动请求 UAC）
 ```
 
 - 环境：Windows + Python 3.11（本机 `E:\python\python.exe`），tkinter 随 Python 自带。
 - Pillow 仅用于图标预览，缺失时预览区域显示提示，其余功能不受影响。
-- 核心逻辑（config/errors/applog/winutils/vscode_icons/html_assoc/cli）不依赖任何第三方库。
+- 核心逻辑（config/errors/applog/winutils/vscode_icons/html_assoc/resource_patch/cli）不依赖第三方库。
+- 资源替换依赖外部 `E:\Misc\小程序合集\图标杀手.exe`（Resource Hacker 5.2.8），路径在
+  `app/config.py` 的 `RESHACK_PATH`。
 
 ## 3. 模块结构与职责
 
@@ -39,11 +47,14 @@ python main.py all    命令行一键全部替换（自动请求 UAC，完成后
 | `app/winutils.py` | `is_admin` / `relaunch_as_admin` / `refresh_icon_cache` |
 | `app/vscode_icons.py` | VSCode 替换：清单解析、快速比对、备份、逐文件复制 |
 | `app/html_assoc.py` | `.html` 接管检测（ProgId→软件名）与注册表写入 |
+| `app/resource_patch.py` | 配置驱动资源替换 + 简单文件/目录覆盖：JSON 校验、备份、调用 Resource Hacker CLI、日志解析、回读校验 |
 | `app/preview.py` | ico/png → PhotoImage 预览（Pillow 可选） |
-| `app/gui.py` | tkinter 界面：主页两个动作区 + 日志子页 + 全局异常兜底 |
-| `app/cli.py` | 命令行 `all`：提权（PowerShell -Wait）与日志回显 |
+| `app/gui.py` | tkinter 界面：主页三个动作区 + 日志子页 + 全局异常兜底 |
+| `app/cli.py` | 命令行 `all` / `config`：提权（PowerShell -Wait）与日志回显 |
 
-运行时生成：`logs\app_YYYYMMDD.log`（UTF-8）、`backup\<时间戳>\win32\`（覆盖前备份）。
+运行时生成：`logs\app_YYYYMMDD.log`（UTF-8）、`backup\<时间戳>\win32\`（VSCode 覆盖前备份）、
+`backup\<时间戳>\resources\`（资源替换前备份）、`files\` / `dirs\`（简单文件/目录覆盖前备份）。
+示例配置：`configs\example.json`、`configs\example-file-dir.json`。
 
 ## 4. 关键接口约定
 
@@ -52,6 +63,7 @@ python main.py all    命令行一键全部替换（自动请求 UAC，完成后
 ```python
 apply_vscode_icons(src_raw: str, vscode_raw: str) -> (level: str, msg: str)
 apply_html_icon(ico_raw: str, description: str) -> (level: str, msg: str)
+apply_resource_config(config_path: str) -> (level: str, msg: str)
 ```
 
 - `level`：`"ok"` 正常完成 / `"skip"` 已是最新跳过 / `"warn"` 部分失败。
@@ -69,6 +81,8 @@ apply_html_icon(ico_raw: str, description: str) -> (level: str, msg: str)
 | `detect_html_handler()` | `(ProgId, 软件名, 来源)`；检测不到时 ProgId 为 `None` |
 | `progid_hive(progid)` | `(注册表根, "HKLM"/"HKCU")` |
 | `load_icon_photo(path, box)` | PhotoImage；失败抛异常 |
+| `list_configs()` | `configs/*.json` 路径列表 |
+| `load_resource_config(path)` | 归一化的配置 dict；配置级错误抛 `ActionError` |
 
 ## 5. 核心流程
 
@@ -91,7 +105,39 @@ apply_html_icon(ico_raw: str, description: str) -> (level: str, msg: str)
 5. `PermissionError` → ActionError「需要管理员权限」。
 6. `refresh_icon_cache()`，返回 `(ok, 摘要)`。幂等，可重复执行。
 
-### 5.3 提权
+### 5.3 自定义资源替换 / 简单文件图标替换（resource_patch.apply_resource_config）
+
+配置文件 schema 详见模块 docstring 与 `configs/example.json`、`configs/example-file-dir.json`。
+任务分两类：
+
+- **资源任务**（`kind=resource`）：`target`（或 `dist`）+ `type` + `name` + `source` 必填，
+  `action` 限定 `addoverwrite/addskip/add/modify`。同一应用多组资源可改用
+  `sources` 键值对批量写：`"sources": {"1": "a.ico", "MAINICON": "b.ico"}`，
+  与 `name/source` 互斥，内部展开为多条任务按顺序执行。
+- **简单任务**（`kind=file/dir`）：只需 `dist` + `source`；`type` 写 `file`/`dir`，
+  省略时按 dist 自动判断（dist 必须已存在；PE 文件会被拒绝并提示改用资源类型）。
+
+执行流程：
+
+1. `load_resource_config` 校验以上字段；`enabled: false` 可禁用单条；
+   相对路径以配置文件目录为基准，支持 `%VAR%` 与 `~`。
+2. 简单任务按配置顺序执行：file 先备份再 `copy2` 覆盖并回读 MD5；dir 先 `copytree`
+   备份目标目录，再把源目录顶层文件逐个覆盖进目标目录（不递归、不删除目标多余文件、
+   忽略子目录并提示个数）。
+3. 资源任务按 target 分组。目标必须存在且是 PE 文件（MZ 头），否则该目标全部任务失败。
+4. 每个目标先备份到 `backup/<时间戳>/resources/<序号>_<文件名>`；备份失败（被占用/无权限）
+   则该目标全部任务失败并跳过。
+5. 同一目标的**所有资源命令写入一个 UTF-16 脚本，只调用一次**：
+   `图标杀手.exe -script <临时脚本>`。脚本的 `[FILENAMES]` 指定 Exe/SaveAs/Log，
+   `[COMMANDS]` 逐条写 `-addoverwrite "<source>", TYPE,NAME,LANG`。
+   因此每个目标只打开/保存一次，不会按任务反复重写 exe。
+6. 解析 UTF-16 日志：没有「成功!」→ 该目标整批失败（只读/被占用等）；出现「错误/失败/error」时，
+   日志里没有对应「修改:/添加:」行的任务记失败；有对应行但 addskip 因资源已存在而跳过、
+   或 modify 目标不存在时，记警告。
+7. 回读校验：ICON/ICONGROUP/BITMAP/PNG 会提取目标资源与源文件比对 MD5；不一致或提取失败记警告。
+8. 全部完成后刷新图标缓存，返回 `(ok|warn, 汇总)`；配置级问题抛 `ActionError`。
+
+### 5.4 提权
 
 - GUI：`winutils.relaunch_as_admin()` 用 `ShellExecuteW "runas"` 重启自身（优先 pythonw.exe 免控制台窗口），
   原进程退出；用户拒绝/取消则在主界面显示红色警告条降级运行。
@@ -120,6 +166,25 @@ apply_html_icon(ico_raw: str, description: str) -> (level: str, msg: str)
 10. **动作同步执行**：文件量小（约 30 个），不引入线程；`_run_action` 期间禁用按钮 + 忙碌光标防重入。
 11. **界面文案规范（用户要求）**：不使用 ① ② ★ 之类装饰符号，纯文本；仅 ✔ / ✘ 例外允许。
 12. **备份会累积**：`backup\<时间戳>\` 目前不自动清理，磁盘紧张时手动删旧目录。
+13. **「图标杀手.exe」是改名的 Resource Hacker 5.2.8**：CLI 即使失败也返回 0，必须以
+    UTF-16LE 日志内容判定成败；日志没有「修改:/添加:」行时说明实际未生效。
+14. **CLI 支持就地保存**（`-open` 与 `-save` 同一文件），但必须先备份；目标被占用或只读时
+    日志无「成功!」标记（可能也没有错误行）。
+15. **action 语义有坑**：`modify` 对不存在的资源静默无操作；`addskip` 对已存在的资源跳过；
+    二者日志都会出现「成功!」。因此判定成功必须同时看到「修改:」或「添加:」。
+16. **改 exe/dll 资源会使数字签名失效**，可能触发软件自校验/反作弊/更新器还原；
+    本工具只负责备份和提示，不处理签名问题。
+17. **简单 file/dir 任务有安全边界**：file 的目标/源禁止是 exe/dll（防止误把图标写进程序文件）；
+    dir 覆盖不递归、不删除目标多余文件；省略 type 时只有 dist 已存在才推断，避免猜错。
+18. **覆盖文件/目录也会先备份**：file → `backup/<ts>/files/`，dir → `backup/<ts>/dirs/`。
+19. **备份时间戳目录可能冲突**（同一秒连跑两次）：`winutils.new_backup_stamp()` 重名时追加 `_1`、`_2`。
+20. **窗口尺寸**（用户要求）：保留初始 `geometry("880x880")` 与 `minsize(780, 720)`，
+    同时界面构建完成后按主页内容 `winfo_reqwidth()/reqheight()` 再定型一次
+    （避免大窗口留白，实际生效尺寸受 minsize 下限约束）；切换日志页时窗口不跳动。
+21. **同一目标的多条资源命令用 `-script` 一次执行**（用户反馈：不要分批生成多个 exe）：
+    脚本用 UTF-16LE 编码（支持中文/空格路径，路径加引号）；日志按「修改:/添加:」行
+    匹配每个任务，全部命令完成后仍逐条回读校验。日志没有「成功!」时整批按失败处理
+    （典型：目标只读、被占用）。不要改回“每条任务一次 -open/-save”的写法。
 
 ## 7. 常见维护任务
 
@@ -133,37 +198,57 @@ apply_html_icon(ico_raw: str, description: str) -> (level: str, msg: str)
   5. 需要新默认路径就加进 `app/config.py`。
 - **改预览尺寸**：`app/config.py` 的 `PREVIEW_BOX_VSCODE / PREVIEW_BOX_HTML`。
 - **改日志位置/格式**：`app/applog.py`。
+- **新增/修改资源替换配置**：在 `configs/` 放 UTF-8 JSON（schema 见
+  `app/resource_patch.py` 模块 docstring 与 `configs/example.json`），不需要改代码；
+  简单文件/目录任务见 `configs/example-file-dir.json`，语义在 `_apply_copy_task`。
+- **换 Resource Hacker 路径**：`app/config.py` 的 `RESHACK_PATH`。
+- **支持新的「可回读校验」资源类型**：在 `app/resource_patch.py` 的 `VERIFY_EXTS` 加扩展名映射。
+- **允许新的 RH 动作**：`SUPPORTED_ACTIONS`，同时检查第 5.3 节的日志判定逻辑。
 
 ## 8. 验证清单（改完必跑）
 
 ```bash
-cd E:\MyCode\实用脚本\fuck-icon
+cd E:\MyCode\Scripts\fuck-icon
 
 # 1. 全量编译
-python -m py_compile main.py app/cli.py app/config.py app/applog.py app/errors.py app/winutils.py app/vscode_icons.py app/html_assoc.py app/preview.py app/gui.py app/__init__.py
+python -m py_compile main.py app/cli.py app/config.py app/applog.py app/errors.py app/winutils.py app/vscode_icons.py app/html_assoc.py app/resource_patch.py app/preview.py app/gui.py app/__init__.py
 
 # 2. 无 GUI 逻辑冒烟
 python -c "import app.vscode_icons as v; from pathlib import Path; print(v.resolve_win32_dir(Path(r'E:\Microsoft VS Code')))"
 python -c "import app.html_assoc as h; print(h.detect_html_handler())"
+python -c "from app.resource_patch import load_resource_config; print(load_resource_config(r'configs/example.json')['name'])"
+python -c "from app.resource_patch import load_resource_config; print(load_resource_config(r'configs/example-file-dir.json')['name'])"
 
-# 3. CLI 端到端（会弹 UAC，需点"是"；应输出 VSCode 跳过 + HTML 写入，退出码 0）
+# 3. 示例配置执行（目标不存在时应给出失败汇总而不是崩溃；真正替换用你自己的配置）
+python main.py config configs/example.json; echo "exit=$?"
+python main.py config configs/example-file-dir.json; echo "exit=$?"
+
+# 4. CLI 端到端（会弹 UAC，需点"是"；应输出 VSCode 跳过 + HTML 写入，退出码 0）
 python main.py all; echo "exit=$?"
 
-# 4. 注册表复核（git-bash 里 /ve 要写成 //ve）
+# 5. 注册表复核（git-bash 里 /ve 要写成 //ve）
 reg query "HKLM\Software\Classes\MSEdgeHTM" //ve
 reg query "HKLM\Software\Classes\MSEdgeHTM\DefaultIcon" //ve
 
-# 5. GUI 手工检查
+# 6. GUI 手工检查
 python main.py
 ```
 
 GUI 检查项：标题无装饰符号；三个路径均显示 ✔；故意输错路径应立刻变 ✘ 并显示原因；
 列表选中图标右侧有预览；2 区显示接管软件（Microsoft Edge）；"文件描述"默认 `HTML 文档`；
-「一键全部替换」汇总弹窗；日志子页实时刷新、「打开日志文件」可用。
+3 区显示示例配置「✔ 有效（2 个任务）」与任务预览；「一键全部替换」汇总弹窗；
+日志子页实时刷新、「打开日志文件」可用。
+
+资源替换的真实回归（沙盒，不弹 UAC）：复制一个 exe 和 ico 到临时目录，写一份临时配置，
+直接调用 `apply_resource_config`，确认汇总里出现「回读校验一致」且 `backup/<时间戳>/resources`
+有备份文件即可（测试后清理临时目录和备份）。
 
 ## 9. 已知限制
 
 - VSCode 更新会重置图标 → 重跑 `python main.py all` 即可（快速比对会发现差异自动走完整覆盖）。
 - Edge 更新一般不会重置 `HKLM\Software\Classes\MSEdgeHTM` 的改写值；若被重置，同样重跑即可。
+- 资源替换只对 exe/dll 内嵌资源有效，不支持 UWP 包、快捷方式图标或外部图标文件；
+  修改会令数字签名失效；软件运行中无法写入；软件更新可能恢复原图标，需要重跑配置。
+- 简单 dir 覆盖只处理源目录顶层文件，不递归、不删除目标目录多余文件；完成同样会刷新图标缓存。
 - 仅支持 Windows（依赖 winreg / ctypes / ie4uinit）。
-- 本目录当前**没有版本控制**，建议 `git init` 后再改动，方便回退。
+- 本目录虽有 Git 仓库，但历史上曾处于无版本控制状态；改动前先确认当前状态，方便回退。

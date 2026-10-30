@@ -10,13 +10,12 @@ import ntpath
 import os
 import shutil
 import xml.etree.ElementTree as ET
-from datetime import datetime
 from pathlib import Path
 
 from app.applog import log
-from app.config import BACKUP_ROOT, MANIFEST_NAME, QUICK_CHECK_FILE
+from app.config import MANIFEST_NAME, QUICK_CHECK_FILE
 from app.errors import ActionError
-from app.winutils import refresh_icon_cache
+from app.winutils import new_backup_stamp, refresh_icon_cache
 
 
 def resolve_win32_dir(vscode_dir: Path):
@@ -107,8 +106,7 @@ def apply_vscode_icons(src_raw: str, vscode_raw: str):
     else:
         log.info("快速比对 %s：存在差异，开始覆盖。", QUICK_CHECK_FILE)
 
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup_dir = BACKUP_ROOT / stamp / target.name
+    backup_dir = new_backup_stamp() / target.name
     try:
         shutil.copytree(target, backup_dir)
     except OSError as exc:

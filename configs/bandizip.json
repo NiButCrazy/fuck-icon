@@ -1,0 +1,29 @@
+{
+  "name": "替换 bandizip 软件图标",
+  "description": "替换 bandizip 软件图标与关联文件图标",
+  "defaults": {
+    "action": "modify",
+    "lang": ""
+  },
+  "tasks": [
+    {
+      "target": "C:\\Program Files\\Bandizip\\Bandizip.exe",
+      "type": "ICONGROUP",
+      "name": "25",
+      "source": "E:\\备份文件\\bandizip 图标\\icons\\default\\Bandizip.ico",
+      "description": "替换主图标"
+    },
+    {
+      "type": "dir",
+      "dist": "C:\\Program Files\\Bandizip\\icons\\default",
+      "source": "E:\\备份文件\\bandizip 图标\\icons\\default",
+      "description": "关联文件图标替换"
+    },
+    {
+      "type": "file",
+      "dist": "C:\\Program Files\\Bandizip\\shellicons\\bandizip.ico",
+      "source": "E:\\备份文件\\bandizip 图标\\icons\\default\\Bandizip.ico",
+      "description": "右键上下文菜单图标替换"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "name": "Internet Download Manager 图标资源替换",
+  "description": "Internet Download Manager 替换其图标与位图进行美化",
+  "defaults": {
+    "action": "modify",
+    "lang": ""
+  },
+  "tasks": [
+    {
+      "target": "E:\\Internet Download Manager\\IDM\\IDMan.exe",
+      "type": "ICONGROUP",
+      "sources": {
+        "128": "E:/Internet Download Manager/IDM/图标替换/blanket.ico",
+        "276": "E:/Internet Download Manager/IDM/图标替换/blanket.ico",
+        "287": "E:/Internet Download Manager/IDM/图标替换/ktorrent.ico",
+        "288": "E:/Internet Download Manager/IDM/图标替换/ktorrent.ico",
+        "346": "E:/Internet Download Manager/IDM/图标替换/ktorrent.ico"
+      },
+      "description": "替换美化图标"
+    },
+    {
+      "target": "E:\\Internet Download Manager\\IDM\\IDMan.exe",
+      "type": "BITMAP",
+      "name": "486",
+      "source": "E:/Internet Download Manager/IDM/图标替换/位图486.bmp",
+      "description": "替换位图资源"
+    }
+  ]
+}

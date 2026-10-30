@@ -1,0 +1,33 @@
+{
+  "name": "示例：替换软件图标与位图",
+  "description": "把 target 和 source 换成你自己的路径。相对路径以本配置文件所在目录为基准，支持 %ProgramFiles% 等环境变量。资源名可先用图标杀手的「打开」功能查看。同一应用多组资源可用 sources 键值对批量写。",
+  "defaults": {
+    "action": "modify",
+    "lang": ""
+  },
+  "tasks": [
+    {
+      "target": "C:\\软件安装目录\\Software.exe",
+      "type": "ICONGROUP",
+      "name": "1",
+      "source": "icons\\main.ico",
+      "description": "替换主图标（资源名常见为 1 或 MAINICON）"
+    },
+    {
+      "target": "C:\\软件安装目录\\Software.exe",
+      "type": "BITMAP",
+      "name": "CHECKBOX16",
+      "source": "bmp\\checkbox16.bmp",
+      "description": "替换位图资源"
+    },
+    {
+      "target": "C:\\软件安装目录\\Software.exe",
+      "type": "ICONGROUP",
+      "sources": {
+        "1": "icons\\main.ico",
+        "MAINICON": "icons\\alt.ico"
+      },
+      "description": "同一应用多组图标批量替换（资源名 → 图标文件）"
+    }
+  ]
+}

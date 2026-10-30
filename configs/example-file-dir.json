@@ -1,0 +1,18 @@
+{
+  "name": "示例：简单文件/目录图标替换",
+  "description": "type=file 时用 source 覆盖单个文件；type=dir 时把 source 目录里的文件整体覆盖到 dist 目录（不递归、不删除多余文件），两者都只需要 dist 和 source。dist 已存在时也可以省略 type，由程序按文件/目录自动判断。",
+  "tasks": [
+    {
+      "type": "file",
+      "dist": "C:\\图标目录\\html.ico",
+      "source": "icons\\my-html.ico",
+      "description": "单文件图标覆盖（先备份再复制，回读 MD5 校验）"
+    },
+    {
+      "type": "dir",
+      "dist": "C:\\图标目录\\目标图标文件夹",
+      "source": "icons\\图标包",
+      "description": "整个目录的图标文件批量覆盖（先备份整个目标目录）"
+    }
+  ]
+}

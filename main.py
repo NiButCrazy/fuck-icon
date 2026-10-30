@@ -1,8 +1,9 @@
 """去他妈的微软式图标 —— 入口脚本。
 
 用法：
-    python main.py        打开图形界面（未提权会先弹窗询问，同意后以管理员重启）
-    python main.py all    命令行一键全部替换（自动请求 UAC，完成后回显日志）
+    python main.py                       打开图形界面（未提权会先弹窗询问，同意后以管理员重启）
+    python main.py all                   命令行一键全部替换（VSCode + HTML，自动请求 UAC）
+    python main.py config <配置文件>     按 JSON 配置模板批量替换软件资源（图标/位图等）
 
 核心模块位于 app/ 包；代码结构与维护说明见 MAINTENANCE.md，原始需求记录见 README.md。
 """
