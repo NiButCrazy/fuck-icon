@@ -3,8 +3,10 @@
 界面文案规范：不使用 ① ★ 之类装饰符号，仅 ✔/✘ 允许（用户明确要求）。
 """
 
+import json
 import os
 import queue
+import re
 import traceback
 from pathlib import Path
 
@@ -23,11 +25,12 @@ from app.config import (
     PREVIEW_BOX_VSCODE,
     PROJECT_DIR,
     QUICK_CHECK_FILE,
+    WHITELIST_PATH,
 )
 from app.errors import ActionError
 from app.html_assoc import apply_html_icon, detect_html_handler
 from app.preview import PIL_AVAILABLE, load_icon_photo
-from app.resource_patch import apply_resource_config, list_configs, load_resource_config
+from app.resource_patch import apply_resource_config, load_resource_config
 from app.vscode_icons import apply_vscode_icons, resolve_win32_dir
 
 
@@ -190,24 +193,56 @@ class App:
 
         ttk.Label(lf3, text="配置文件：").grid(row=0, column=0, sticky="e", padx=(8, 4), pady=4)
         self.config_var = tk.StringVar()
-        self.config_combo = ttk.Combobox(lf3, textvariable=self.config_var, values=[])
-        self.config_combo.grid(row=0, column=1, sticky="ew", pady=4)
+        ttk.Entry(lf3, textvariable=self.config_var).grid(row=0, column=1, sticky="ew", pady=4)
         ttk.Button(lf3, text="浏览…", command=self._browse_config).grid(row=0, column=2, padx=4, pady=4)
         self.config_check = ttk.Label(lf3, text="", foreground="gray")
         self.config_check.grid(row=0, column=3, sticky="w", padx=(0, 8))
 
-        self.config_preview = scrolledtext.ScrolledText(
-            lf3, height=4, state="disabled", wrap="word", font=("Consolas", 9)
+        config_row = ttk.Frame(lf3)
+        config_row.grid(row=1, column=0, columnspan=4, sticky="ew", padx=8, pady=(0, 4))
+        config_row.columnconfigure(1, weight=1)
+        list_frame = ttk.Frame(config_row)
+        list_frame.grid(row=0, column=0, sticky="ns")
+        self.config_list = tk.Listbox(
+            list_frame, height=5, width=28, selectmode="extended", exportselection=False
         )
-        self.config_preview.grid(row=1, column=0, columnspan=4, sticky="ew", padx=8, pady=(0, 4))
+        self.config_list.pack(side="left", fill="y")
+        config_sb = ttk.Scrollbar(list_frame, orient="vertical", command=self.config_list.yview)
+        config_sb.pack(side="left", fill="y")
+        self.config_list.configure(yscrollcommand=config_sb.set)
+        self.config_list.bind("<<ListboxSelect>>", self._on_config_select)
+        self._config_paths = []
+
+        self.config_preview = scrolledtext.ScrolledText(
+            config_row, height=5, state="disabled", wrap="word", font=("Consolas", 9)
+        )
+        self.config_preview.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
+        self.config_preview.tag_configure("preview_type", foreground="#005cc5", font=("Consolas", 9, "bold"))
+        self.config_preview.tag_configure("preview_action", foreground="#b26a00")
+        self.config_preview.tag_configure("preview_index", foreground="#6f42c1")
+        self.config_preview.tag_configure("preview_desc", foreground="gray")
+        self.config_preview.tag_configure("preview_ok", foreground="green")
+        self.config_preview.tag_configure("preview_error", foreground="#b3261e")
+        self.config_preview.tag_configure("preview_header", foreground="#1f3a93", font=("Consolas", 9, "bold"))
+        self.config_preview.tag_configure("preview_resname", foreground="#c2185b")
+        self.config_preview.tag_configure("preview_source", foreground="#0f7b6c")
+        self.config_preview.tag_raise("preview_action")
+        self.config_preview.tag_raise("preview_header")
 
         config_btns = ttk.Frame(lf3)
         config_btns.grid(row=2, column=0, columnspan=4, pady=(0, 8))
-        ttk.Button(config_btns, text="刷新列表", command=self._refresh_config_list).pack(side="left")
+        ttk.Button(config_btns, text="添加配置…", command=self._add_to_whitelist).pack(side="left")
+        ttk.Button(config_btns, text="移出白名单", command=self._remove_from_whitelist).pack(side="left", padx=(6, 0))
+        ttk.Button(config_btns, text="刷新白名单", command=self._refresh_config_list).pack(side="left", padx=(6, 0))
         ttk.Button(config_btns, text="打开配置目录", command=self._open_configs_dir).pack(side="left", padx=(6, 0))
-        btn3 = ttk.Button(config_btns, text="执行所选配置", command=lambda: self._run_action(self._do_apply_config))
+        btn3 = ttk.Button(config_btns, text="执行所选配置", command=lambda: self._run_action(self._do_apply_selected))
         btn3.pack(side="left", padx=(6, 0))
         self.action_buttons.append(btn3)
+        btn_all_cfg = ttk.Button(
+            config_btns, text="一键执行白名单全部", command=lambda: self._run_action(self._do_apply_all_configs)
+        )
+        btn_all_cfg.pack(side="left", padx=(6, 0))
+        self.action_buttons.append(btn_all_cfg)
 
         status = ttk.Frame(frame)
         status.pack(fill="x", side="bottom", padx=10, pady=8)
@@ -373,14 +408,200 @@ class App:
         if log_result:
             log.info("当前 .html 接管软件：%s（ProgId: %s，来源：%s）", name, progid, source)
 
-    def _refresh_config_list(self):
-        paths = [str(p) for p in list_configs()]
-        self.config_combo.configure(values=paths)
-        if paths and not self.config_var.get().strip():
-            self.config_var.set(paths[0])
+    def _selected_config_paths(self):
+        paths = getattr(self, "_config_paths", [])
+        return [paths[i] for i in self.config_list.curselection() if 0 <= i < len(paths)]
+
+    def _on_config_select(self, _event=None):
+        selected = self._selected_config_paths()
+        if selected:
+            self.config_var.set(str(selected[0]))
         self._update_config_display()
 
+    def _select_config_in_list(self, path: str):
+        chosen = os.path.normpath(path)
+        self.config_list.selection_clear(0, "end")
+        for idx, p in enumerate(getattr(self, "_config_paths", [])):
+            try:
+                same = os.path.samefile(p, chosen)
+            except OSError:
+                same = str(p).lower() == chosen.lower()
+            if same:
+                self.config_list.selection_set(idx)
+                self.config_list.see(idx)
+                break
+        self._update_config_display()
+
+    def _whitelist_display_name(self, path: Path):
+        try:
+            return str(path.resolve().relative_to(CONFIGS_DIR.resolve()))
+        except (OSError, ValueError):
+            return str(path)
+
+    def _load_whitelist(self):
+        if not WHITELIST_PATH.is_file():
+            return []
+        try:
+            data = json.loads(WHITELIST_PATH.read_text(encoding="utf-8-sig"))
+        except (OSError, json.JSONDecodeError) as exc:
+            log.error("读取白名单失败：%s", exc)
+            messagebox.showerror(
+                "白名单读取失败", f"{WHITELIST_PATH}\n\n{exc}", parent=self.root
+            )
+            return []
+        if not isinstance(data, list):
+            log.error("白名单格式错误（应为 JSON 数组）：%s", WHITELIST_PATH)
+            messagebox.showerror(
+                "白名单格式错误", f"应为 JSON 字符串数组：\n{WHITELIST_PATH}", parent=self.root
+            )
+            return []
+        paths, seen = [], set()
+        for entry in data:
+            if not isinstance(entry, str) or not entry.strip():
+                continue
+            p = Path(os.path.expandvars(os.path.expanduser(entry.strip())))
+            if not p.is_absolute():
+                p = CONFIGS_DIR / p
+            try:
+                key = str(p.resolve()).lower()
+            except OSError:
+                key = str(p).lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            if not p.is_file():
+                log.warning("白名单中的配置不存在，已忽略：%s", p)
+                continue
+            paths.append(p)
+        return paths
+
+    def _save_whitelist(self, paths):
+        entries = []
+        for p in paths:
+            try:
+                rel = p.resolve().relative_to(CONFIGS_DIR.resolve())
+                entries.append(rel.as_posix())
+            except (OSError, ValueError):
+                entries.append(str(p))
+        try:
+            CONFIGS_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = WHITELIST_PATH.with_name(WHITELIST_PATH.name + ".tmp")
+            tmp.write_text(
+                json.dumps(entries, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )
+            os.replace(tmp, WHITELIST_PATH)
+        except OSError as exc:
+            log.error("保存白名单失败：%s", exc)
+            messagebox.showerror("保存失败", f"无法保存白名单：{exc}", parent=self.root)
+
+    def _refresh_config_list(self):
+        old_paths = getattr(self, "_config_paths", [])
+        old_selected = {
+            str(old_paths[i])
+            for i in self.config_list.curselection()
+            if 0 <= i < len(old_paths)
+        }
+        paths = self._load_whitelist()
+        self._config_paths = paths
+        self.config_list.delete(0, "end")
+        for p in paths:
+            self.config_list.insert("end", self._whitelist_display_name(p))
+        indices = [i for i, p in enumerate(paths) if str(p) in old_selected]
+        if not indices and paths:
+            indices = [0]
+        for i in indices:
+            self.config_list.selection_set(i)
+        if indices:
+            self.config_var.set(str(paths[indices[0]]))
+        self._update_config_display()
+
+    def _add_to_whitelist(self):
+        initial = str(CONFIGS_DIR) if CONFIGS_DIR.is_dir() else str(PROJECT_DIR)
+        chosen = filedialog.askopenfilenames(
+            initialdir=initial,
+            filetypes=[("JSON 配置", "*.json"), ("所有文件", "*.*")],
+            parent=self.root,
+        )
+        if not chosen:
+            return
+        paths = self._load_whitelist()
+        seen = set()
+        for p in paths:
+            try:
+                seen.add(str(p.resolve()).lower())
+            except OSError:
+                seen.add(str(p).lower())
+        added = []
+        for raw in chosen:
+            p = Path(os.path.normpath(raw))
+            if not p.is_file():
+                continue
+            try:
+                key = str(p.resolve()).lower()
+            except OSError:
+                key = str(p).lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            paths.append(p)
+            added.append(p)
+        if not added:
+            messagebox.showinfo("未添加", "所选配置已在白名单中。", parent=self.root)
+            return
+        self._save_whitelist(paths)
+        log.info("已加入白名单：%s", "，".join(self._whitelist_display_name(p) for p in added))
+        self._refresh_config_list()
+
+    def _remove_from_whitelist(self):
+        selected = self._selected_config_paths()
+        if not selected:
+            messagebox.showinfo("未选择", "请先在列表中选择要移出的配置。", parent=self.root)
+            return
+        remove_keys = set()
+        for p in selected:
+            try:
+                remove_keys.add(str(p.resolve()).lower())
+            except OSError:
+                remove_keys.add(str(p).lower())
+        all_paths = self._load_whitelist()
+        remaining = []
+        for p in all_paths:
+            try:
+                key = str(p.resolve()).lower()
+            except OSError:
+                key = str(p).lower()
+            if key not in remove_keys:
+                remaining.append(p)
+        self._save_whitelist(remaining)
+        log.info("已移出白名单：%d 个配置", len(all_paths) - len(remaining))
+        self._refresh_config_list()
+
     def _update_config_display(self, log_result=False):
+        selected = self._selected_config_paths()
+        if len(selected) > 1:
+            total = 0
+            lines = [f"已选择 {len(selected)} 个配置："]
+            errors = []
+            for p in selected:
+                try:
+                    cfg = load_resource_config(str(p))
+                    total += len(cfg["tasks"])
+                    lines.append(f"- {p.name}：{len(cfg['tasks'])} 个任务")
+                except ActionError as exc:
+                    errors.append(f"{p.name}：{exc}")
+            if errors:
+                self._set_check(self.config_check, "bad", f"✘ {len(errors)} 个配置无效")
+                lines.append("")
+                lines.extend(errors[:5])
+            else:
+                self._set_check(
+                    self.config_check, "ok", f"✔ 已选 {len(selected)} 个（共 {total} 个任务）"
+                )
+            self._set_config_preview("\n".join(lines))
+            if log_result:
+                log.info("已选择 %d 个配置，共 %d 个任务", len(selected), total)
+            return
+
         raw = self.config_var.get().strip()
         if not raw:
             self._set_check(self.config_check, "none", "—")
@@ -390,7 +611,7 @@ class App:
             config = load_resource_config(raw)
         except ActionError as exc:
             self._set_check(self.config_check, "bad", "✘ 配置无效")
-            self._set_config_preview(str(exc))
+            self._set_config_preview(str(exc), error=True)
             if log_result:
                 log.error("配置校验失败：%s", exc)
             return
@@ -406,16 +627,69 @@ class App:
                     f"{idx}. [{task['type']}] {task['name']}{action} ← "
                     f"{task['source'].name} → {task['target']}{extra}"
                 )
+            elif task["kind"] == "text":
+                lines.append(
+                    f"{idx}. [text] ← {len(task['replacements'])} 条替换 → {task['target']}{extra}"
+                )
             else:
                 lines.append(f"{idx}. [{task['kind']}] ← {task['source']} → {task['target']}{extra}")
         self._set_config_preview("\n".join(lines))
         if log_result:
             log.info("配置「%s」校验通过：%d 个任务", config["name"], len(config["tasks"]))
 
-    def _set_config_preview(self, text: str):
+    def _set_config_preview(self, text: str, error: bool = False):
         self.config_preview.configure(state="normal")
         self.config_preview.delete("1.0", "end")
         self.config_preview.insert("1.0", text)
+        for tag in (
+            "preview_type",
+            "preview_action",
+            "preview_index",
+            "preview_desc",
+            "preview_ok",
+            "preview_error",
+            "preview_header",
+            "preview_resname",
+            "preview_source",
+        ):
+            self.config_preview.tag_remove(tag, "1.0", "end")
+        if error:
+            self.config_preview.tag_add("preview_error", "1.0", "end")
+        else:
+            patterns = (
+                (
+                    "preview_type",
+                    r"\[(?!(?:addoverwrite|addskip|add|modify)\])[^\[\]\n]+\]",
+                    0,
+                ),
+                ("preview_action", r"\[(?:addoverwrite|addskip|add|modify)\]", 0),
+                ("preview_index", r"(?m)^\d+\.", 0),
+                ("preview_desc", r"（[^（）\n]*）", 0),
+                (
+                    "preview_resname",
+                    r"(?m)^\d+\.\s*\[[^\[\]\n]+\]\s*([^\s←]+?)(?=\s*\[|\s*←)",
+                    1,
+                ),
+                ("preview_source", r"←\s*(.+?)\s*→", 1),
+            )
+            for tag, pattern, group in patterns:
+                for match in re.finditer(pattern, text):
+                    if group and match.start(group) < 0:
+                        continue
+                    start = match.start(group) if group else match.start()
+                    end = match.end(group) if group else match.end()
+                    self.config_preview.tag_add(tag, f"1.0+{start}c", f"1.0+{end}c")
+            for mark, tag in (("✔", "preview_ok"), ("✘", "preview_error")):
+                for match in re.finditer(mark, text):
+                    self.config_preview.tag_add(
+                        tag, f"1.0+{match.start()}c", f"1.0+{match.end()}c"
+                    )
+            first_line = text.split("\n", 1)[0]
+            if first_line and not re.match(r"^\d+\.", first_line):
+                self.config_preview.tag_add(
+                    "preview_header", "1.0", f"1.0+{len(first_line)}c"
+                )
+                self.config_preview.tag_raise("preview_header")
         self.config_preview.configure(state="disabled")
 
     def _browse_config(self):
@@ -426,7 +700,9 @@ class App:
             parent=self.root,
         )
         if chosen:
-            self.config_var.set(os.path.normpath(chosen))
+            chosen = os.path.normpath(chosen)
+            self.config_var.set(chosen)
+            self._select_config_in_list(chosen)
 
     def _open_configs_dir(self):
         try:
@@ -587,21 +863,85 @@ class App:
         else:
             messagebox.showinfo("一键替换完成", text, parent=self.root)
 
-    def _do_apply_config(self):
-        try:
-            level, msg = apply_resource_config(self.config_var.get())
-        except ActionError as exc:
-            log.error("%s", exc)
-            messagebox.showerror("无法执行", str(exc), parent=self.root)
+    def _do_apply_selected(self):
+        selected = [str(p) for p in self._selected_config_paths()]
+        if not selected:
+            path = self.config_var.get().strip()
+            if not path:
+                messagebox.showwarning(
+                    "未选择配置",
+                    "请先在列表中选择配置文件，或在输入框中填写配置路径。",
+                    parent=self.root,
+                )
+                return
+            selected = [path]
+        self._apply_multiple_configs(selected)
+
+    def _do_apply_all_configs(self):
+        paths = [str(p) for p in self._load_whitelist()]
+        if not paths:
+            messagebox.showinfo(
+                "白名单为空",
+                f"白名单为空。请点「添加配置…」把要执行的配置加入白名单。\n\n白名单文件：\n{WHITELIST_PATH}",
+                parent=self.root,
+            )
             return
-        except Exception as exc:
-            log.exception("执行资源替换配置时发生未预期错误")
-            messagebox.showerror("发生错误", f"未预期错误：{exc}\n详见日志页面。", parent=self.root)
+        self._apply_multiple_configs(paths)
+
+    def _apply_multiple_configs(self, paths):
+        if len(paths) == 1:
+            try:
+                level, msg = apply_resource_config(paths[0])
+            except ActionError as exc:
+                log.error("%s", exc)
+                messagebox.showerror("无法执行", str(exc), parent=self.root)
+                return
+            except Exception as exc:
+                log.exception("执行资源替换配置时发生未预期错误")
+                messagebox.showerror("发生错误", f"未预期错误：{exc}\n详见日志页面。", parent=self.root)
+                return
+            if level == "warn":
+                messagebox.showwarning("配置执行完成（含失败/警告项）", msg, parent=self.root)
+            else:
+                messagebox.showinfo("配置执行完成", msg, parent=self.root)
             return
-        if level == "warn":
-            messagebox.showwarning("配置执行完成（含失败/警告项）", msg, parent=self.root)
+
+        names = "\n".join(f"  - {Path(p).name}" for p in paths[:10])
+        if len(paths) > 10:
+            names += f"\n  …共 {len(paths)} 个"
+        if not messagebox.askyesno(
+            "确认执行",
+            f"将依次执行 {len(paths)} 个配置：\n{names}\n\n是否继续？",
+            parent=self.root,
+        ):
+            return
+
+        parts = []
+        had_fail = False
+        for path in paths:
+            name = Path(path).name
+            try:
+                level, msg = apply_resource_config(path)
+                if level == "warn":
+                    had_fail = True
+                first = msg.splitlines()[0] if msg else ""
+                parts.append(f"【{name}】{first}")
+            except ActionError as exc:
+                had_fail = True
+                log.error("[配置 %s] %s", name, exc)
+                parts.append(f"【{name}】失败：{exc}")
+            except Exception as exc:
+                had_fail = True
+                log.exception("[配置 %s] 未预期错误", name)
+                parts.append(f"【{name}】失败：未预期错误：{exc}（见日志）")
+
+        text = "\n".join(parts)
+        if had_fail:
+            messagebox.showwarning(
+                "配置执行完成（含失败/警告项）", text + "\n\n详情见日志页面。", parent=self.root
+            )
         else:
-            messagebox.showinfo("配置执行完成", msg, parent=self.root)
+            messagebox.showinfo("配置执行完成", text, parent=self.root)
 
     # ---------- 全局异常兜底 ----------
 

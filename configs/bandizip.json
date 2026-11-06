@@ -24,6 +24,17 @@
       "dist": "C:\\Program Files\\Bandizip\\shellicons\\bandizip.ico",
       "source": "E:\\备份文件\\bandizip 图标\\icons\\default\\Bandizip.ico",
       "description": "右键上下文菜单图标替换"
+    },
+    {
+      "type": "text",
+      "dist": "C:\\Program Files\\Bandizip\\langs\\SimpChinese.lang",
+      "replacements": {
+        "TEXT_MENU_SUB_MENU                      = Bandizip (&B)": "TEXT_MENU_SUB_MENU                      = 快速压缩",
+        "TEXT_MENU_ARCHIVE_RULE                  = 压缩为“${str1}” (&U)": "TEXT_MENU_ARCHIVE_RULE                  = 压缩为“${str1}”",
+        "TEXT_MENU_ARCHIVE_POPUP                 = 新建压缩包 (Bandizip)(&B)...": "TEXT_MENU_ARCHIVE_POPUP                 = 新建压缩包...",
+        "TEXT_MENU_ARCHIVE_POPUP_AS_ADMIN        = 以管理员身份压缩(&Y)": "TEXT_MENU_ARCHIVE_POPUP_AS_ADMIN        = 以管理员身份压缩"
+      },
+      "description": "替换 Bandizip 右键菜单文本"
     }
   ]
 }

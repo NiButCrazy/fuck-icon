@@ -17,3 +17,6 @@
 替换图标为 `C:\Users\Administrator\Pictures\icons\ICO\mimetypes\application-vnd.flatpak.ico`
 
 顺便把文件描述改为 `HTML 文档`
+
+### 3. **自定义资源替换 + 简单文件图标替换（配置模板）**：读取 `configs/*.json`。
+资源任务调用外部的「图标杀手.exe」（Resource Hacker 5.2.8）批量替换 exe/dll 内嵌资源（图标组 ICONGROUP、位图 BITMAP 等）；简单任务只需 `dist` + `source`，支持单文件覆盖（type=file）和整目录图标覆盖（type=dir）。每个目标先备份，写入后尽量回读校验。

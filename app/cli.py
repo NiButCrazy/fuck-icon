@@ -1,8 +1,8 @@
 """命令行模式：`python main.py all` / `python main.py config <配置文件>`。
 
-非管理员时通过 PowerShell Start-Process -Verb RunAs -Wait 提权，
+非管理员时通过 PowerShell 7（pwsh）的 Start-Process -Verb RunAs -Wait 提权，
 等提权实例完成后，把新增的日志行回显到当前终端（提权实例用 pythonw，无窗口）。
-提权实例正常返回任务退出码；UAC 被取消/启动失败时 PowerShell 会写 stderr，据此区分。
+提权实例正常返回任务退出码；UAC 被取消/启动失败时 pwsh 会写 stderr，据此区分。
 """
 
 import os
@@ -17,6 +17,8 @@ from app.config import (
     DEFAULT_VSCODE_DIR,
     HTML_TYPE_NAME,
     PROJECT_DIR,
+    PS_EXE,
+    PS_UTF8_CORE,
 )
 from app.errors import ActionError
 from app.html_assoc import apply_html_icon
@@ -65,7 +67,10 @@ def _elevate_and_run(args):
         exe = str(pyw)
     script = str(PROJECT_DIR / "main.py")
     joined = " ".join(_quote_arg(a) for a in args)
-    ps = (
+    prelude = ""
+    if Path(PS_UTF8_CORE).is_file():
+        prelude = f". '{PS_UTF8_CORE}'; "
+    ps = prelude + (
         f"$p = Start-Process -Verb RunAs -Wait -PassThru -FilePath '{exe}' "
         f"-WorkingDirectory '{os.getcwd()}' "
         f"-ArgumentList '\"{script}\" {joined}'; exit $p.ExitCode"
@@ -73,7 +78,7 @@ def _elevate_and_run(args):
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         proc = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps],
+            [PS_EXE, "-NoProfile", "-Command", ps],
             capture_output=True,
             text=True,
             timeout=900,

@@ -1,0 +1,15 @@
+{
+  "name": "示例：文本文件字符串替换",
+  "description": "type=text：把 dist 文本文件中的字符串按键值对顺序替换。保持原编码（UTF-8 / UTF-16 / UTF-32 / GB18030）与 BOM 不变，先备份到 backup/<时间戳>/text/，再用临时文件原子替换并回读校验；未命中任何字符串时不会修改文件。",
+  "tasks": [
+    {
+      "type": "text",
+      "dist": "C:\\软件目录\\config.ini",
+      "replacements": {
+        "旧字符串": "新字符串",
+        "Old Name": "New Name"
+      },
+      "description": "文本类文件字符串替换"
+    }
+  ]
+}

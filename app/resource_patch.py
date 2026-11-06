@@ -31,6 +31,15 @@
 - dir：把 source 目录里的文件整体覆盖到 dist 目录（不递归、不删除目标多余文件），
   覆盖前备份整个 dist 目录。
 
+文本字符串替换任务（type=text）：
+{
+  "dist": "目标文本文件",
+  "type": "text",
+  "replacements": { "原字符串": "新字符串", "another": "replacement" }
+}
+- 字面量顺序替换（非正则，区分大小写）；保留原编码（UTF-8/UTF-16/UTF-32/GB18030）与 BOM；
+  先备份到 backup/<ts>/text/，临时文件原子替换后回读校验。
+
 通用字段：name/description；defaults.action / defaults.lang；enabled=false 可禁用单条。
 相对路径以配置文件所在目录为基准，支持 %VAR% 和 ~。
 
@@ -56,6 +65,7 @@ SUPPORTED_ACTIONS = {"addoverwrite", "addskip", "add", "modify"}
 VERIFY_EXTS = {"ICON": ".ico", "ICONGROUP": ".ico", "BITMAP": ".bmp", "PNG": ".png"}
 RH_TIMEOUT = 120
 COPY_TYPE_NAMES = {"FILE": "file", "DIR": "dir"}
+TEXT_TYPE_NAMES = {"TEXT": "text"}
 PE_SUFFIXES = {".exe", ".dll", ".sys", ".ocx", ".cpl", ".scr"}
 
 
@@ -123,6 +133,7 @@ def load_resource_config(config_path: str):
             target_raw = item.get("target")
         source = item.get("source")
         sources_raw = item.get("sources")
+        replacements_raw = item.get("replacements")
         rtype_raw = item.get("type")
         name = item.get("name")
         description = str(item.get("description", "") or "")
@@ -145,8 +156,8 @@ def load_resource_config(config_path: str):
                 errors.append(f"{prefix}：sources 批量任务必须显式指定 type。")
                 continue
             rtype = _normalize_type(rtype_raw)
-            if rtype in COPY_TYPE_NAMES:
-                errors.append(f"{prefix}：file/dir 任务不支持 sources 键值对。")
+            if rtype in COPY_TYPE_NAMES or rtype in TEXT_TYPE_NAMES:
+                errors.append(f"{prefix}：file/dir/text 任务不支持 sources 键值对。")
                 continue
             if action not in SUPPORTED_ACTIONS:
                 errors.append(
@@ -186,10 +197,6 @@ def load_resource_config(config_path: str):
                 )
             continue
 
-        if source in (None, ""):
-            errors.append(f"{prefix}：缺少字段 source（或 sources）。")
-            continue
-
         kind = None
         if rtype_raw in (None, ""):
             # 省略 type 时按 dist 自动判断为 file / dir（仅简单任务）
@@ -210,9 +217,66 @@ def load_resource_config(config_path: str):
                 continue
         else:
             rtype = _normalize_type(rtype_raw)
-            kind = COPY_TYPE_NAMES.get(rtype, "resource")
+            kind = COPY_TYPE_NAMES.get(rtype)
+            if kind is None:
+                kind = TEXT_TYPE_NAMES.get(rtype)
+            if kind is None:
+                kind = "resource"
 
         dist = _resolve_path(target_raw, base)
+
+        if kind == "text":
+            # 文本字符串替换：dist + replacements，保持原编码
+            if source not in (None, "") or sources_raw is not None or name not in (None, ""):
+                errors.append(f"{prefix}：text 任务使用 replacements，不支持 source/sources/name。")
+                continue
+            if replacements_raw is None:
+                errors.append(f"{prefix}：text 任务缺少 replacements（原字符串 → 新字符串）。")
+                continue
+            if not isinstance(replacements_raw, dict) or not replacements_raw:
+                errors.append(f"{prefix}：replacements 必须是非空对象（原字符串 → 新字符串）。")
+                continue
+            if dist.suffix.lower() in PE_SUFFIXES:
+                errors.append(f"{prefix}：text 任务的目标不应该是 exe/dll。")
+                continue
+            if dist.is_dir():
+                errors.append(f"{prefix}：text 任务的 dist 必须是文件：{dist}")
+                continue
+            pairs, bad = [], False
+            for old, new in replacements_raw.items():
+                if not isinstance(old, str) or old == "":
+                    errors.append(f"{prefix}：replacements 的键必须是非空字符串。")
+                    bad = True
+                    break
+                if not isinstance(new, str):
+                    errors.append(f"{prefix}：replacements「{old[:20]}」的值必须是字符串。")
+                    bad = True
+                    break
+                if old == new:
+                    errors.append(f"{prefix}：replacements「{old[:20]}」的原字符串与新字符串相同。")
+                    bad = True
+                    break
+                pairs.append((old, new))
+            if bad:
+                continue
+            seq += 1
+            tasks.append(
+                {
+                    "kind": "text",
+                    "seq": seq,
+                    "index": idx,
+                    "target": dist,
+                    "type": "text",
+                    "replacements": pairs,
+                    "description": description,
+                }
+            )
+            continue
+
+        if source in (None, ""):
+            errors.append(f"{prefix}：缺少字段 source（或 sources）。")
+            continue
+
         src = _resolve_path(source, base)
 
         if kind in ("file", "dir"):
@@ -454,11 +518,101 @@ def _apply_copy_task(task, stamp_dir: Path):
     return "ok", f"已覆盖 {ok} 个文件并回读校验一致{extra}"
 
 
+def _decode_text_bytes(data: bytes):
+    """按 BOM / UTF-8 / GB18030 解码，返回 (文本, codec, bom) 或 (None, None, None)。"""
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data[3:].decode("utf-8"), "utf-8", b"\xef\xbb\xbf"
+    if data.startswith(b"\xff\xfe\x00\x00"):
+        return data[4:].decode("utf-32-le"), "utf-32-le", b"\xff\xfe\x00\x00"
+    if data.startswith(b"\x00\x00\xfe\xff"):
+        return data[4:].decode("utf-32-be"), "utf-32-be", b"\x00\x00\xfe\xff"
+    if data.startswith(b"\xff\xfe"):
+        return data[2:].decode("utf-16-le"), "utf-16-le", b"\xff\xfe"
+    if data.startswith(b"\xfe\xff"):
+        return data[2:].decode("utf-16-be"), "utf-16-be", b"\xfe\xff"
+    for codec in ("utf-8", "gb18030"):
+        try:
+            return data.decode(codec), codec, b""
+        except UnicodeDecodeError:
+            continue
+    return None, None, None
+
+
+def _apply_text_task(task, stamp_dir: Path):
+    """处理 type=text 的文本字符串替换。返回 (status, note)。"""
+    dist = task["target"]
+    idx = task["index"]
+    pairs = task["replacements"]
+
+    if not dist.is_file():
+        return "fail", f"目标文件不存在：{dist}"
+    try:
+        data = dist.read_bytes()
+    except OSError as exc:
+        return "fail", f"读取目标失败：{exc}"
+    try:
+        text, codec, bom = _decode_text_bytes(data)
+    except UnicodeDecodeError as exc:
+        return "fail", f"文本解码失败（{exc}）"
+    if text is None:
+        return "fail", "无法识别文本编码（支持 UTF-8 / UTF-16 / UTF-32 / GB18030）"
+
+    total = 0
+    hits = []
+    for old, new in pairs:
+        count = text.count(old)
+        if count:
+            text = text.replace(old, new)
+            total += count
+            hits.append((old, count))
+    if total == 0:
+        log.warning("文本替换未命中：%s", dist)
+        return "warn", "未找到要替换的字符串，文件未修改"
+
+    backup_dir = stamp_dir / "text"
+    backup_path = backup_dir / f"{idx}_{dist.name}"
+    try:
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(dist, backup_path)
+        log.info("已备份 %s -> %s", dist, backup_path)
+    except OSError as exc:
+        return "fail", f"备份失败（可能被占用或无权限）：{exc}"
+
+    try:
+        encoded = bom + text.encode(codec)
+    except UnicodeEncodeError as exc:
+        return "fail", f"新文本无法用原编码 {codec} 表示：{exc}"
+
+    tmp_path = dist.with_name(dist.name + ".icon_tool_tmp")
+    try:
+        tmp_path.write_bytes(encoded)
+        shutil.copymode(dist, tmp_path)
+        os.replace(tmp_path, dist)
+    except OSError as exc:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return "fail", f"写入失败（可能只读或被占用）：{exc}"
+
+    try:
+        read_back, _, _ = _decode_text_bytes(dist.read_bytes())
+    except (OSError, UnicodeDecodeError) as exc:
+        return "warn", f"已写入 {total} 处，但回读校验失败：{exc}"
+    if read_back != text:
+        return "warn", f"已写入 {total} 处，但回读内容与预期不一致"
+
+    detail = "，".join(f"「{old[:16]}」×{count}" for old, count in hits[:5])
+    log.info("文本替换完成：%s，共 %d 处（%s）", dist, total, detail)
+    return "ok", f"已替换 {total} 处（{len(hits)} 组命中）并回读校验一致"
+
+
 def apply_resource_config(config_path: str):
     """按配置批量替换目标资源 / 覆盖文件图标。返回 (level, msg)；配置级问题抛 ActionError。"""
     config = load_resource_config(config_path)
     tasks = config["tasks"]
     copy_tasks = [t for t in tasks if t["kind"] in ("file", "dir")]
+    text_tasks = [t for t in tasks if t["kind"] == "text"]
     resource_tasks = [t for t in tasks if t["kind"] == "resource"]
 
     if resource_tasks and not Path(RESHACK_PATH).is_file():
@@ -470,10 +624,11 @@ def apply_resource_config(config_path: str):
     results = []
     any_ok = False
     log.info(
-        "开始执行配置「%s」：%d 个任务（文件/目录 %d 个，资源 %d 个）",
+        "开始执行配置「%s」：%d 个任务（文件/目录 %d 个，文本 %d 个，资源 %d 个）",
         config["name"],
         len(tasks),
         len(copy_tasks),
+        len(text_tasks),
         len(resource_tasks),
     )
 
@@ -488,7 +643,18 @@ def apply_resource_config(config_path: str):
         else:
             log.info("[%s] %s -> %s：%s", task["kind"], task["source"], task["target"], note)
 
-    # 2) 资源任务（按目标分组，同一目标只备份一次）
+    # 2) 文本字符串替换（保持配置顺序）
+    for task in text_tasks:
+        status, note = _apply_text_task(task, stamp_dir)
+        results.append((task, status, note))
+        if status != "fail":
+            any_ok = True
+        if status == "fail":
+            log.error("[text] %s：%s", task["target"], note)
+        else:
+            log.info("[text] %s：%s", task["target"], note)
+
+    # 3) 资源任务（按目标分组，同一目标只备份一次）
     if resource_tasks:
         groups, order = {}, []
         for task in resource_tasks:
@@ -652,6 +818,8 @@ def apply_resource_config(config_path: str):
     for task, status, note in results:
         if task["kind"] == "resource":
             label = f"{task['type']},{task['name']}"
+        elif task["kind"] == "text":
+            label = f"text 替换 -> {task['target'].name}"
         else:
             label = f"{task['kind']} {task['source'].name} -> {task['target'].name}"
         lines.append(f"[{tags[status]}] {label}：{note}")

@@ -15,7 +15,8 @@ Windows 11 小工具（tkinter GUI + CLI），三个功能：
 3. **自定义资源替换 + 简单文件图标替换（配置模板）**：读取 `configs/*.json`。
    资源任务调用外部的「图标杀手.exe」（Resource Hacker 5.2.8）批量替换 exe/dll 内嵌资源
    （图标组 ICONGROUP、位图 BITMAP 等）；简单任务只需 `dist` + `source`，支持单文件覆盖
-   （type=file）和整目录图标覆盖（type=dir）。每个目标先备份，写入后尽量回读校验。
+   （type=file）和整目录图标覆盖（type=dir）；文本任务（type=text）按键值对替换文本文件中的
+   字符串，保持原编码与 BOM。每个目标先备份，写入后尽量回读校验。
 
 三个动作写目标位置都需要管理员权限（VSCode 目录 ACL 只给 Users 读权限；HKLM 写入；
 Program Files 下的软件文件）。
@@ -47,14 +48,16 @@ python main.py config <配置文件>     按 JSON 配置模板批量替换软件
 | `app/winutils.py` | `is_admin` / `relaunch_as_admin` / `refresh_icon_cache` |
 | `app/vscode_icons.py` | VSCode 替换：清单解析、快速比对、备份、逐文件复制 |
 | `app/html_assoc.py` | `.html` 接管检测（ProgId→软件名）与注册表写入 |
-| `app/resource_patch.py` | 配置驱动资源替换 + 简单文件/目录覆盖：JSON 校验、备份、调用 Resource Hacker CLI、日志解析、回读校验 |
+| `app/resource_patch.py` | 配置驱动资源替换 + 简单文件/目录覆盖 + 文本字符串替换：JSON 校验、备份、调用 Resource Hacker CLI、日志解析、回读校验 |
 | `app/preview.py` | ico/png → PhotoImage 预览（Pillow 可选） |
-| `app/gui.py` | tkinter 界面：主页三个动作区 + 日志子页 + 全局异常兜底 |
+| `app/gui.py` | tkinter 界面：主页三个动作区（配置区为持久化白名单：添加/移出、多选、一键执行白名单全部）+ 日志子页 + 全局异常兜底 |
 | `app/cli.py` | 命令行 `all` / `config`：提权（PowerShell -Wait）与日志回显 |
 
 运行时生成：`logs\app_YYYYMMDD.log`（UTF-8）、`backup\<时间戳>\win32\`（VSCode 覆盖前备份）、
-`backup\<时间戳>\resources\`（资源替换前备份）、`files\` / `dirs\`（简单文件/目录覆盖前备份）。
-示例配置：`configs\example.json`、`configs\example-file-dir.json`。
+`backup\<时间戳>\resources\`（资源替换前备份）、`files\` / `dirs\`（简单文件/目录覆盖前备份）、
+`text\`（文本替换前备份）。示例配置：`configs\example.json`、`configs\example-file-dir.json`、
+`configs\example-text.json`。白名单：`configs\whitelist.json`（JSON 字符串数组，相对 configs 目录
+或绝对路径；决定「一键执行白名单全部」跑哪些配置）。
 
 ## 4. 关键接口约定
 
@@ -116,6 +119,8 @@ apply_resource_config(config_path: str) -> (level: str, msg: str)
   与 `name/source` 互斥，内部展开为多条任务按顺序执行。
 - **简单任务**（`kind=file/dir`）：只需 `dist` + `source`；`type` 写 `file`/`dir`，
   省略时按 dist 自动判断（dist 必须已存在；PE 文件会被拒绝并提示改用资源类型）。
+- **文本任务**（`kind=text`）：`dist` + `replacements`（原字符串 → 新字符串）必填；
+  字面量顺序替换（非正则、区分大小写），保留原编码与 BOM，先备份再原子替换。
 
 执行流程：
 
@@ -124,25 +129,38 @@ apply_resource_config(config_path: str) -> (level: str, msg: str)
 2. 简单任务按配置顺序执行：file 先备份再 `copy2` 覆盖并回读 MD5；dir 先 `copytree`
    备份目标目录，再把源目录顶层文件逐个覆盖进目标目录（不递归、不删除目标多余文件、
    忽略子目录并提示个数）。
-3. 资源任务按 target 分组。目标必须存在且是 PE 文件（MZ 头），否则该目标全部任务失败。
-4. 每个目标先备份到 `backup/<时间戳>/resources/<序号>_<文件名>`；备份失败（被占用/无权限）
+3. 文本任务按配置顺序执行：解码（BOM → UTF-8 → GB18030）→ 顺序字面量替换 →
+   未命中任何字符串则不写文件（警告）→ 备份到 `backup/<时间戳>/text/` →
+   临时文件 + `os.replace` 原子替换 → 回读内容比对。
+4. 资源任务按 target 分组。目标必须存在且是 PE 文件（MZ 头），否则该目标全部任务失败。
+5. 每个目标先备份到 `backup/<时间戳>/resources/<序号>_<文件名>`；备份失败（被占用/无权限）
    则该目标全部任务失败并跳过。
-5. 同一目标的**所有资源命令写入一个 UTF-16 脚本，只调用一次**：
+6. 同一目标的**所有资源命令写入一个 UTF-16 脚本，只调用一次**：
    `图标杀手.exe -script <临时脚本>`。脚本的 `[FILENAMES]` 指定 Exe/SaveAs/Log，
    `[COMMANDS]` 逐条写 `-addoverwrite "<source>", TYPE,NAME,LANG`。
    因此每个目标只打开/保存一次，不会按任务反复重写 exe。
-6. 解析 UTF-16 日志：没有「成功!」→ 该目标整批失败（只读/被占用等）；出现「错误/失败/error」时，
+7. 解析 UTF-16 日志：没有「成功!」→ 该目标整批失败（只读/被占用等）；出现「错误/失败/error」时，
    日志里没有对应「修改:/添加:」行的任务记失败；有对应行但 addskip 因资源已存在而跳过、
    或 modify 目标不存在时，记警告。
-7. 回读校验：ICON/ICONGROUP/BITMAP/PNG 会提取目标资源与源文件比对 MD5；不一致或提取失败记警告。
-8. 全部完成后刷新图标缓存，返回 `(ok|warn, 汇总)`；配置级问题抛 `ActionError`。
+8. 回读校验：ICON/ICONGROUP/BITMAP/PNG 会提取目标资源与源文件比对 MD5；不一致或提取失败记警告。
+9. 全部完成后刷新图标缓存，返回 `(ok|warn, 汇总)`；配置级问题抛 `ActionError`。
+
+GUI 的 3 区列表是**持久化白名单**（`configs/whitelist.json`，JSON 字符串数组）：
+
+- 列表只显示白名单条目；「添加配置…」从文件对话框选入（可多选），「移出白名单」移除所选，
+  两者都会原子保存白名单文件；缺失条目忽略并记日志，文件损坏时弹错误框。
+- 「一键执行白名单全部」只执行白名单中的配置（多于 1 个先确认，完成后汇总）；
+  「执行所选配置」和手动输入路径**不受白名单限制**（用户明确要求）。
+- 列表支持 Ctrl/Shift 多选，多选时预览显示各配置任务数汇总。
 
 ### 5.4 提权
 
 - GUI：`winutils.relaunch_as_admin()` 用 `ShellExecuteW "runas"` 重启自身（优先 pythonw.exe 免控制台窗口），
   原进程退出；用户拒绝/取消则在主界面显示红色警告条降级运行。
-- CLI：`cli.cli_main` 用 `powershell Start-Process -Verb RunAs -Wait -PassThru` 等提权实例完成，
-  再按日志文件行数差把新增日志回显到当前终端（提权实例跑 pythonw，无窗口无输出）。
+- CLI：`cli.cli_main` 用 PowerShell 7（`pwsh`，`-NoProfile` 且存在时预加载
+  `C:\Users\Administrator\bin\ai-cli-utf8-core.ps1`）的 `Start-Process -Verb RunAs -Wait -PassThru`
+  等提权实例完成，再按日志文件行数差把新增日志回显到当前终端（提权实例跑 pythonw，无窗口无输出）。
+  不要改回 `powershell.exe`（Windows PowerShell 5.1）。
 
 ## 6. 关键设计决策与坑
 
@@ -185,6 +203,13 @@ apply_resource_config(config_path: str) -> (level: str, msg: str)
     脚本用 UTF-16LE 编码（支持中文/空格路径，路径加引号）；日志按「修改:/添加:」行
     匹配每个任务，全部命令完成后仍逐条回读校验。日志没有「成功!」时整批按失败处理
     （典型：目标只读、被占用）。不要改回“每条任务一次 -open/-save”的写法。
+22. **文本替换保持编码与原子写入**：`_decode_text_bytes` 按 BOM → UTF-8 → GB18030 依次识别，
+    写回同一 codec + BOM；临时文件 + `os.replace` 原子替换；未命中任何字符串时不写文件。
+    只做字面量顺序替换（非正则），`replacements` 的键必须非空、原/新值不能相同。
+23. **配置预览是纯文本 + Tk tag 高亮**：`ScrolledText` 用 tag 给资源类型（蓝粗）、action（橙）、
+    序号（紫）、描述（灰）、资源名（洋红）、替换来源（青绿）、顶部描述/多选摘要（深蓝粗）、
+    ✔/✘（绿/红）上色，配置错误时整段标红。不是富文本控件，不要为此引入第三方依赖；
+    新增高亮类别时在 `_set_config_preview` 的 patterns 里加正则即可（带捕获组时只标组内容）。
 
 ## 7. 常见维护任务
 
@@ -200,7 +225,8 @@ apply_resource_config(config_path: str) -> (level: str, msg: str)
 - **改日志位置/格式**：`app/applog.py`。
 - **新增/修改资源替换配置**：在 `configs/` 放 UTF-8 JSON（schema 见
   `app/resource_patch.py` 模块 docstring 与 `configs/example.json`），不需要改代码；
-  简单文件/目录任务见 `configs/example-file-dir.json`，语义在 `_apply_copy_task`。
+  简单文件/目录任务见 `configs/example-file-dir.json`，语义在 `_apply_copy_task`；
+  文本任务见 `configs/example-text.json`，语义在 `_apply_text_task`。
 - **换 Resource Hacker 路径**：`app/config.py` 的 `RESHACK_PATH`。
 - **支持新的「可回读校验」资源类型**：在 `app/resource_patch.py` 的 `VERIFY_EXTS` 加扩展名映射。
 - **允许新的 RH 动作**：`SUPPORTED_ACTIONS`，同时检查第 5.3 节的日志判定逻辑。
@@ -218,6 +244,7 @@ python -c "import app.vscode_icons as v; from pathlib import Path; print(v.resol
 python -c "import app.html_assoc as h; print(h.detect_html_handler())"
 python -c "from app.resource_patch import load_resource_config; print(load_resource_config(r'configs/example.json')['name'])"
 python -c "from app.resource_patch import load_resource_config; print(load_resource_config(r'configs/example-file-dir.json')['name'])"
+python -c "from app.resource_patch import load_resource_config; print(load_resource_config(r'configs/example-text.json')['name'])"
 
 # 3. 示例配置执行（目标不存在时应给出失败汇总而不是崩溃；真正替换用你自己的配置）
 python main.py config configs/example.json; echo "exit=$?"
@@ -236,7 +263,9 @@ python main.py
 
 GUI 检查项：标题无装饰符号；三个路径均显示 ✔；故意输错路径应立刻变 ✘ 并显示原因；
 列表选中图标右侧有预览；2 区显示接管软件（Microsoft Edge）；"文件描述"默认 `HTML 文档`；
-3 区显示示例配置「✔ 有效（2 个任务）」与任务预览；「一键全部替换」汇总弹窗；
+3 区列表只显示白名单（`configs/whitelist.json`，默认含 bandizip.json、idm.json），可多选；
+「添加配置…」「移出白名单」能持久化到该文件；「一键执行白名单全部」只跑白名单，多于 1 个先确认、
+完成后汇总；手动输入/浏览的配置不受白名单限制；「一键全部替换」汇总弹窗；
 日志子页实时刷新、「打开日志文件」可用。
 
 资源替换的真实回归（沙盒，不弹 UAC）：复制一个 exe 和 ico 到临时目录，写一份临时配置，
@@ -250,5 +279,7 @@ GUI 检查项：标题无装饰符号；三个路径均显示 ✔；故意输错
 - 资源替换只对 exe/dll 内嵌资源有效，不支持 UWP 包、快捷方式图标或外部图标文件；
   修改会令数字签名失效；软件运行中无法写入；软件更新可能恢复原图标，需要重跑配置。
 - 简单 dir 覆盖只处理源目录顶层文件，不递归、不删除目标目录多余文件；完成同样会刷新图标缓存。
+- text 任务只支持单文件的字面量替换（非正则）；新字符串必须能用原编码表示
+  （例如 GB18030 文件不能写入 emoji），否则该任务报编码错误且不写文件。
 - 仅支持 Windows（依赖 winreg / ctypes / ie4uinit）。
 - 本目录虽有 Git 仓库，但历史上曾处于无版本控制状态；改动前先确认当前状态，方便回退。
