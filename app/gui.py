@@ -56,6 +56,26 @@ def apply_selection_style(widget):
         pass
 
 
+def accent_button(parent, text, command, bg, active):
+    """带强调色的主要操作按钮（ttk 的 Windows 主题会忽略背景色，故用 tk.Button）。"""
+    return tk.Button(
+        parent,
+        text=text,
+        command=command,
+        bg=bg,
+        fg="white",
+        activebackground=active,
+        activeforeground="white",
+        disabledforeground="#e6e6e6",
+        relief="flat",
+        bd=0,
+        padx=16,
+        pady=4,
+        highlightthickness=0,
+        cursor="hand2",
+    )
+
+
 class ResultDialog(tk.Toplevel):
     """执行结果对话框：按 ok / warn / fail 使用不同强调色，正文可复制。"""
 
@@ -281,17 +301,17 @@ class App:
         self.target_check = ttk.Label(lf1, text="", foreground="gray")
         self.target_check.grid(row=2, column=3, sticky="w", padx=(0, 8))
 
-        preview_row = ttk.Frame(lf1)
-        preview_row.grid(row=3, column=0, columnspan=4, sticky="ew", padx=8, pady=(2, 4))
-        preview_row.columnconfigure(0, weight=1)
-        self.icon_list = tk.Listbox(preview_row, height=6, exportselection=False)
+        self.preview_row = ttk.Frame(lf1)
+        self.preview_row.grid(row=3, column=0, columnspan=4, sticky="ew", padx=8, pady=(2, 4))
+        self.preview_row.columnconfigure(0, weight=1)
+        self.icon_list = tk.Listbox(self.preview_row, height=6, exportselection=False)
         self.icon_list.grid(row=0, column=0, sticky="ew")
-        list_sb = ttk.Scrollbar(preview_row, orient="vertical", command=self.icon_list.yview)
+        list_sb = ttk.Scrollbar(self.preview_row, orient="vertical", command=self.icon_list.yview)
         list_sb.grid(row=0, column=1, sticky="ns")
         self.icon_list.configure(yscrollcommand=list_sb.set)
         self.icon_list.bind("<<ListboxSelect>>", self._on_icon_select)
 
-        box = tk.Frame(preview_row, width=PREVIEW_BOX_VSCODE + 20, height=PREVIEW_BOX_VSCODE + 20)
+        box = tk.Frame(self.preview_row, width=PREVIEW_BOX_VSCODE + 20, height=PREVIEW_BOX_VSCODE + 20)
         box.grid(row=0, column=2, padx=(10, 0))
         box.grid_propagate(False)
         self.vscode_preview = ttk.Label(
@@ -299,8 +319,20 @@ class App:
         )
         self.vscode_preview.place(relx=0.5, rely=0.5, anchor="center")
 
-        btn1 = ttk.Button(lf1, text="替换 VSCode 图标", command=lambda: self._run_action(self._do_replace_vscode))
-        btn1.grid(row=4, column=0, columnspan=4, pady=(0, 10))
+        vscode_actions = ttk.Frame(lf1)
+        vscode_actions.grid(row=4, column=0, columnspan=4, pady=(0, 10))
+        self.preview_toggle_btn = ttk.Button(
+            vscode_actions, text="展开图标预览", command=self._toggle_icon_preview
+        )
+        self.preview_toggle_btn.pack(side="left")
+        btn1 = accent_button(
+            vscode_actions,
+            "替换 VSCode 图标",
+            lambda: self._run_action(self._do_replace_vscode),
+            "#005cc5",
+            "#004a9e",
+        )
+        btn1.pack(side="left", padx=(8, 0))
         self.action_buttons.append(btn1)
 
         lf2 = ttk.LabelFrame(frame, text=" 2. 替换 HTML 文件图标 ")
@@ -335,13 +367,20 @@ class App:
             row=2, column=1, columnspan=2, sticky="ew", pady=4
         )
 
-        btn2 = ttk.Button(lf2, text="替换 HTML 图标", command=lambda: self._run_action(self._do_replace_html))
+        btn2 = accent_button(
+            lf2,
+            "替换 HTML 图标",
+            lambda: self._run_action(self._do_replace_html),
+            "#005cc5",
+            "#004a9e",
+        )
         btn2.grid(row=3, column=0, columnspan=5, pady=(0, 10))
         self.action_buttons.append(btn2)
 
         lf3 = ttk.LabelFrame(frame, text=" 3. 自定义资源替换（配置模板） ")
-        lf3.pack(fill="x", padx=10, pady=(10, 0))
+        lf3.pack(fill="both", expand=True, padx=10, pady=(10, 0))
         lf3.columnconfigure(1, weight=1)
+        lf3.rowconfigure(1, weight=1)
 
         ttk.Label(lf3, text="配置文件：").grid(row=0, column=0, sticky="e", padx=(8, 4), pady=4)
         self.config_var = tk.StringVar()
@@ -351,14 +390,15 @@ class App:
         self.config_check.grid(row=0, column=3, sticky="w", padx=(0, 8))
 
         config_row = ttk.Frame(lf3)
-        config_row.grid(row=1, column=0, columnspan=4, sticky="ew", padx=8, pady=(0, 4))
+        config_row.grid(row=1, column=0, columnspan=4, sticky="nsew", padx=8, pady=(0, 4))
         config_row.columnconfigure(1, weight=1)
+        config_row.rowconfigure(0, weight=1)
         list_frame = ttk.Frame(config_row)
         list_frame.grid(row=0, column=0, sticky="ns")
         self.config_list = tk.Listbox(
             list_frame, height=5, width=28, selectmode="extended", exportselection=False
         )
-        self.config_list.pack(side="left", fill="y")
+        self.config_list.pack(side="left", fill="both", expand=True)
         config_sb = ttk.Scrollbar(list_frame, orient="vertical", command=self.config_list.yview)
         config_sb.pack(side="left", fill="y")
         self.config_list.configure(yscrollcommand=config_sb.set)
@@ -388,11 +428,21 @@ class App:
         ttk.Button(config_btns, text="移出白名单", command=self._remove_from_whitelist).pack(side="left", padx=(6, 0))
         ttk.Button(config_btns, text="刷新白名单", command=self._refresh_config_list).pack(side="left", padx=(6, 0))
         ttk.Button(config_btns, text="打开配置目录", command=self._open_configs_dir).pack(side="left", padx=(6, 0))
-        btn3 = ttk.Button(config_btns, text="执行所选配置", command=lambda: self._run_action(self._do_apply_selected))
+        btn3 = accent_button(
+            config_btns,
+            "执行所选配置",
+            lambda: self._run_action(self._do_apply_selected),
+            "#2e7d32",
+            "#1b5e20",
+        )
         btn3.pack(side="left", padx=(6, 0))
         self.action_buttons.append(btn3)
-        btn_all_cfg = ttk.Button(
-            config_btns, text="一键执行白名单全部", command=lambda: self._run_action(self._do_apply_all_configs)
+        btn_all_cfg = accent_button(
+            config_btns,
+            "一键执行白名单全部",
+            lambda: self._run_action(self._do_apply_all_configs),
+            "#1b5e20",
+            "#12421a",
         )
         btn_all_cfg.pack(side="left", padx=(6, 0))
         self.action_buttons.append(btn_all_cfg)
@@ -417,6 +467,8 @@ class App:
         self.html_ico_var.trace_add("write", lambda *_: self.root.after(80, self._update_ico_display))
         self.config_var.trace_add("write", lambda *_: self.root.after(150, self._update_config_display))
 
+        self._icon_preview_visible = True
+        self._set_icon_preview_visible(False)
         self._refresh_icon_list()
         self._update_checks()
         self._update_target_display()
@@ -516,6 +568,18 @@ class App:
         name = self.icon_list.get(sel[0])
         path = Path(self.src_var.get().strip()) / name
         self._show_preview(self.vscode_preview, path, PREVIEW_BOX_VSCODE, "_vscode_photo")
+
+    def _toggle_icon_preview(self):
+        self._set_icon_preview_visible(not self._icon_preview_visible)
+
+    def _set_icon_preview_visible(self, visible: bool):
+        self._icon_preview_visible = visible
+        if visible:
+            self.preview_row.grid()
+            self.preview_toggle_btn.configure(text="收起图标预览")
+        else:
+            self.preview_row.grid_remove()
+            self.preview_toggle_btn.configure(text="展开图标预览")
 
     def _update_ico_display(self, log_result=False):
         raw = self.html_ico_var.get().strip()
@@ -943,21 +1007,26 @@ class App:
         dialog = ResultDialog(self.root, level, title, message)
         self.root.wait_window(dialog)
 
+    def _set_action_buttons_state(self, disabled: bool):
+        for btn in self.action_buttons:
+            if isinstance(btn, ttk.Button):
+                btn.state(["disabled"] if disabled else ["!disabled"])
+            else:
+                btn.configure(state="disabled" if disabled else "normal")
+
     def _run_action(self, func):
         if self.busy:
             return
         self.busy = True
         self.root.config(cursor="watch")
-        for btn in self.action_buttons:
-            btn.state(["disabled"])
+        self._set_action_buttons_state(True)
         self.root.update_idletasks()
         try:
             func()
         finally:
             self.busy = False
             self.root.config(cursor="")
-            for btn in self.action_buttons:
-                btn.state(["!disabled"])
+            self._set_action_buttons_state(False)
 
     def _apply_vscode_icons(self):
         level, msg = apply_vscode_icons(self.src_var.get(), self.vscode_var.get())

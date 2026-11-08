@@ -221,6 +221,14 @@ GUI 的 3 区列表是**持久化白名单**（`configs/whitelist.json`，JSON �
     再 `deiconify()`，避免空白/半成品闪烁；App 启动约 300ms 后用 `show=False` 隐藏预热一次
     （Toplevel/字体/Text tag），首次真正弹出约 10ms（未预热约 150ms）；`main.py` 把 GUI/PIL 等
     重模块延迟到提权询问之后再导入，首个提示出现更快。改动时不要把这些改回同步构建/顶层导入。
+26. **VSCode 图标预览默认折叠**（用户要求）：`preview_row` 用 `grid_remove()/grid()` 切换
+    （保留布局参数），按钮文案在「展开图标预览 / 收起图标预览」间切换，默认收起以给 3 区腾空间；
+    3 区改为 `pack(fill="both", expand=True)`，且 `lf3.rowconfigure(1, weight=1)` +
+    `config_row sticky="nsew"`，配置列表/预览随剩余高度伸缩。
+27. **主要操作按钮使用强调色**（用户要求）：替换类蓝色 `#005cc5`，执行类绿色 `#2e7d32` /
+    `#1b5e20`；ttk 的 Windows 主题会忽略背景色，所以这些按钮用 `tk.Button`（`accent_button`）。
+    `_run_action` 的禁用逻辑必须同时兼容 ttk.Button（`.state`）与 tk.Button（`.configure state`）。
+    「展开图标预览」固定在最左侧，不着色。
 
 ## 7. 常见维护任务
 
@@ -273,7 +281,9 @@ python main.py
 ```
 
 GUI 检查项：标题无装饰符号；三个路径均显示 ✔；故意输错路径应立刻变 ✘ 并显示原因；
-列表选中图标右侧有预览；2 区显示接管软件（Microsoft Edge）；"文件描述"默认 `HTML 文档`；
+VSCode 图标预览默认折叠，「展开图标预览」在最左侧，可显示列表/预览、「收起图标预览」恢复，
+3 区高度随之伸缩；替换类按钮为蓝色强调、执行类为绿色强调；2 区显示接管软件（Microsoft Edge）；
+"文件描述"默认 `HTML 文档`；
 3 区列表只显示白名单（`configs/whitelist.json`，默认含 bandizip.json、idm.json），可多选；
 「添加配置…」「移出白名单」能持久化到该文件；「一键执行白名单全部」只跑白名单，多于 1 个先确认、
 完成后汇总；手动输入/浏览的配置不受白名单限制；「一键全部替换」汇总弹窗；
