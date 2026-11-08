@@ -46,6 +46,157 @@ def report_unhandled(root, exc_type, exc_value, tb):
         pass
 
 
+def apply_selection_style(widget):
+    """让选区始终为蓝底白字：sel tag 提升到所有高亮 tag 之上。"""
+    widget.tag_configure("sel", background="#0078d4", foreground="white")
+    widget.tag_raise("sel")
+    try:
+        widget.configure(inactiveselectbackground="#0078d4")
+    except tk.TclError:
+        pass
+
+
+class ResultDialog(tk.Toplevel):
+    """执行结果对话框：按 ok / warn / fail 使用不同强调色，正文可复制。"""
+
+    STYLES = {
+        "ok": ("#e8f5e9", "#2e7d32", "✔"),
+        "warn": ("#fff8e1", "#b26a00", "!"),
+        "fail": ("#fdecea", "#b3261e", "✘"),
+    }
+
+    def __init__(self, parent, level, title, message, show=True):
+        super().__init__(parent)
+        self.withdraw()
+        bg, accent, mark = self.STYLES.get(level, self.STYLES["ok"])
+        self.title(title)
+        self.transient(parent)
+        self.configure(bg=bg)
+        self.minsize(520, 220)
+        self._message = message
+
+        header = tk.Frame(self, bg=bg)
+        header.pack(fill="x")
+        tk.Label(
+            header,
+            text=mark,
+            bg=bg,
+            fg=accent,
+            font=("Microsoft YaHei UI", 22, "bold"),
+        ).pack(side="left", padx=(16, 8), pady=(12, 6))
+        tk.Label(
+            header,
+            text=title,
+            bg=bg,
+            fg=accent,
+            font=("Microsoft YaHei UI", 12, "bold"),
+            anchor="w",
+        ).pack(side="left", fill="x", expand=True, padx=(0, 16), pady=(12, 6))
+
+        body = tk.Frame(self, bg=bg)
+        body.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+        line_count = message.count("\n") + 1
+        text = tk.Text(
+            body,
+            wrap="word",
+            height=max(4, min(16, line_count + 1)),
+            width=70,
+            relief="solid",
+            borderwidth=1,
+            font=("Consolas", 9),
+            bg="white",
+            fg="#202124",
+            padx=8,
+            pady=8,
+        )
+        text.pack(side="left", fill="both", expand=True)
+        self._text = text
+        scroll = ttk.Scrollbar(body, orient="vertical", command=text.yview)
+        scroll.pack(side="right", fill="y")
+        text.configure(yscrollcommand=scroll.set)
+        text.insert("1.0", message)
+        self._highlight(text, message)
+        apply_selection_style(text)
+        text.configure(state="disabled")
+
+        footer = tk.Frame(self, bg=bg)
+        footer.pack(fill="x", padx=16, pady=(0, 14))
+        self._copy_btn = tk.Button(
+            footer, text="复制内容", command=self._copy, relief="flat", padx=12, pady=4
+        )
+        self._copy_btn.pack(side="left")
+        ok_btn = tk.Button(
+            footer,
+            text="确定",
+            command=self.destroy,
+            bg=accent,
+            fg="white",
+            activebackground=accent,
+            activeforeground="white",
+            relief="flat",
+            padx=22,
+            pady=4,
+        )
+        ok_btn.pack(side="right")
+        ok_btn.focus_set()
+        self.bind("<Escape>", lambda _event: self.destroy())
+        self.bind("<Return>", lambda _event: self.destroy())
+
+        self.update_idletasks()
+        width = max(self.winfo_reqwidth(), 560)
+        height = max(self.winfo_reqheight(), 260)
+        x = parent.winfo_rootx() + (parent.winfo_width() - width) // 2
+        y = parent.winfo_rooty() + (parent.winfo_height() - height) // 2
+        self.geometry(f"{width}x{height}+{max(0, x)}+{max(0, y)}")
+        if show:
+            self.deiconify()
+            self.lift()
+
+    def _highlight(self, widget, message):
+        widget.tag_configure("r_ok", foreground="#2e7d32", font=("Consolas", 9, "bold"))
+        widget.tag_configure("r_warn", foreground="#b26a00", font=("Consolas", 9, "bold"))
+        widget.tag_configure("r_fail", foreground="#b3261e", font=("Consolas", 9, "bold"))
+        widget.tag_configure("r_header", foreground="#1f3a93", font=("Consolas", 9, "bold"))
+        widget.tag_configure("r_path", foreground="#0f7b6c")
+        widget.tag_configure("r_note", foreground="gray")
+        widget.tag_configure("r_line_ok", background="#e8f5e9")
+        widget.tag_configure("r_line_warn", background="#fff8e1")
+        widget.tag_configure("r_line_fail", background="#fdecea")
+
+        line_patterns = (
+            ("r_line_ok", r"(?m)^\[成功\].*$"),
+            ("r_line_warn", r"(?m)^\[警告\].*$"),
+            ("r_line_fail", r"(?m)^\[失败\].*$"),
+        )
+        for tag, pattern in line_patterns:
+            for match in re.finditer(pattern, message):
+                widget.tag_add(tag, f"1.0+{match.start()}c", f"1.0+{match.end()}c")
+
+        patterns = (
+            ("r_ok", r"\[成功\]"),
+            ("r_warn", r"\[警告\]"),
+            ("r_fail", r"\[失败\]"),
+            ("r_header", r"【[^】\n]+】"),
+            ("r_header", r"配置「[^」\n]+」"),
+            ("r_path", r"(?m)^原文件备份：.+$"),
+            ("r_note", r"详情见日志页面"),
+            ("r_ok", r"✔"),
+            ("r_fail", r"✘"),
+            ("r_ok", r"成功 [1-9]\d*"),
+            ("r_warn", r"警告 [1-9]\d*"),
+            ("r_fail", r"失败 [1-9]\d*"),
+        )
+        for tag, pattern in patterns:
+            for match in re.finditer(pattern, message):
+                widget.tag_add(tag, f"1.0+{match.start()}c", f"1.0+{match.end()}c")
+
+    def _copy(self):
+        self.clipboard_clear()
+        self.clipboard_append(self._message)
+        self._copy_btn.configure(text="已复制")
+        self.after(1200, lambda: self._copy_btn.configure(text="复制内容"))
+
+
 class App:
     def __init__(self, root: tk.Tk, no_admin: bool):
         self.root = root
@@ -72,6 +223,7 @@ class App:
         self.root.geometry(f"{self.root.winfo_reqwidth()}x{self.root.winfo_reqheight()}")
 
         self.root.after(200, self._pump_logs)
+        self.root.after(300, self._warm_up_result_dialog)
         root.deiconify()
         log.info("程序启动，管理员权限：%s", "否" if no_admin else "是")
         if not PIL_AVAILABLE:
@@ -228,6 +380,7 @@ class App:
         self.config_preview.tag_configure("preview_source", foreground="#0f7b6c")
         self.config_preview.tag_raise("preview_action")
         self.config_preview.tag_raise("preview_header")
+        apply_selection_style(self.config_preview)
 
         config_btns = ttk.Frame(lf3)
         config_btns.grid(row=2, column=0, columnspan=4, pady=(0, 8))
@@ -689,7 +842,6 @@ class App:
                 self.config_preview.tag_add(
                     "preview_header", "1.0", f"1.0+{len(first_line)}c"
                 )
-                self.config_preview.tag_raise("preview_header")
         self.config_preview.configure(state="disabled")
 
     def _browse_config(self):
@@ -730,6 +882,7 @@ class App:
             frame, state="disabled", wrap="none", font=("Consolas", 9)
         )
         self.log_text.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        apply_selection_style(self.log_text)
 
     def show_main(self):
         self.log_frame.pack_forget()
@@ -780,6 +933,16 @@ class App:
 
     # ---------- 动作执行 ----------
 
+    def _warm_up_result_dialog(self):
+        try:
+            ResultDialog(self.root, "ok", "预热", "预热", show=False).destroy()
+        except Exception:
+            pass
+
+    def _show_result(self, level, title, message):
+        dialog = ResultDialog(self.root, level, title, message)
+        self.root.wait_window(dialog)
+
     def _run_action(self, func):
         if self.busy:
             return
@@ -810,31 +973,31 @@ class App:
             level, msg = self._apply_vscode_icons()
         except ActionError as exc:
             log.error("%s", exc)
-            messagebox.showerror("无法执行", str(exc), parent=self.root)
+            self._show_result("fail", "无法执行", str(exc))
             return
         except Exception as exc:
             log.exception("替换 VSCode 图标时发生未预期错误")
-            messagebox.showerror("发生错误", f"未预期错误：{exc}\n详见日志页面。", parent=self.root)
+            self._show_result("fail", "发生错误", f"未预期错误：{exc}\n详见日志页面。")
             return
         if level == "skip":
-            messagebox.showinfo("无需替换", msg, parent=self.root)
+            self._show_result("ok", "无需替换", msg)
         elif level == "warn":
-            messagebox.showwarning("部分文件替换失败", msg, parent=self.root)
+            self._show_result("warn", "部分文件替换失败", msg)
         else:
-            messagebox.showinfo("替换完成", msg, parent=self.root)
+            self._show_result("ok", "替换完成", msg)
 
     def _do_replace_html(self):
         try:
             _, msg = self._apply_html_icon()
         except ActionError as exc:
             log.error("%s", exc)
-            messagebox.showerror("无法执行", str(exc), parent=self.root)
+            self._show_result("fail", "无法执行", str(exc))
             return
         except Exception as exc:
             log.exception("替换 HTML 图标时发生未预期错误")
-            messagebox.showerror("发生错误", f"未预期错误：{exc}\n详见日志页面。", parent=self.root)
+            self._show_result("fail", "发生错误", f"未预期错误：{exc}\n详见日志页面。")
             return
-        messagebox.showinfo("替换完成", msg, parent=self.root)
+        self._show_result("ok", "替换完成", msg)
 
     def _do_replace_all(self):
         parts = []
@@ -859,9 +1022,9 @@ class App:
                 parts.append(f"【{name}】失败：未预期错误：{exc}（见日志）")
         text = "\n\n".join(parts)
         if had_fail:
-            messagebox.showwarning("一键替换完成（含失败项）", text + "\n\n详情见日志页面。", parent=self.root)
+            self._show_result("warn", "一键替换完成（含失败项）", text + "\n\n详情见日志页面。")
         else:
-            messagebox.showinfo("一键替换完成", text, parent=self.root)
+            self._show_result("ok", "一键替换完成", text)
 
     def _do_apply_selected(self):
         selected = [str(p) for p in self._selected_config_paths()]
@@ -894,16 +1057,16 @@ class App:
                 level, msg = apply_resource_config(paths[0])
             except ActionError as exc:
                 log.error("%s", exc)
-                messagebox.showerror("无法执行", str(exc), parent=self.root)
+                self._show_result("fail", "无法执行", str(exc))
                 return
             except Exception as exc:
                 log.exception("执行资源替换配置时发生未预期错误")
-                messagebox.showerror("发生错误", f"未预期错误：{exc}\n详见日志页面。", parent=self.root)
+                self._show_result("fail", "发生错误", f"未预期错误：{exc}\n详见日志页面。")
                 return
             if level == "warn":
-                messagebox.showwarning("配置执行完成（含失败/警告项）", msg, parent=self.root)
+                self._show_result("warn", "配置执行完成（含失败/警告项）", msg)
             else:
-                messagebox.showinfo("配置执行完成", msg, parent=self.root)
+                self._show_result("ok", "配置执行完成", msg)
             return
 
         names = "\n".join(f"  - {Path(p).name}" for p in paths[:10])
@@ -937,11 +1100,9 @@ class App:
 
         text = "\n".join(parts)
         if had_fail:
-            messagebox.showwarning(
-                "配置执行完成（含失败/警告项）", text + "\n\n详情见日志页面。", parent=self.root
-            )
+            self._show_result("warn", "配置执行完成（含失败/警告项）", text + "\n\n详情见日志页面。")
         else:
-            messagebox.showinfo("配置执行完成", text, parent=self.root)
+            self._show_result("ok", "配置执行完成", text)
 
     # ---------- 全局异常兜底 ----------
 

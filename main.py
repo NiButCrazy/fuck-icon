@@ -13,14 +13,13 @@ import sys
 import tkinter as tk
 from tkinter import messagebox
 
-from app import cli
-from app.applog import log
-from app.gui import App, report_unhandled
 from app.winutils import is_admin, relaunch_as_admin
 
 
 def main():
     if len(sys.argv) > 1:
+        from app import cli
+
         sys.exit(cli.cli_main(sys.argv[1:]))
 
     root = tk.Tk()
@@ -40,6 +39,10 @@ def main():
                 "提权未成功或已取消，将按普通权限继续运行，部分操作可能失败。",
                 parent=root,
             )
+
+    # GUI 与 PIL 等重模块延迟到提权询问之后再导入，首个提示能更快出现
+    from app.applog import log
+    from app.gui import App, report_unhandled
 
     def _hook(exc_type, exc_value, tb):
         report_unhandled(root, exc_type, exc_value, tb)
