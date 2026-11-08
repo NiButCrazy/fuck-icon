@@ -2,6 +2,13 @@
 
 ## 一款用于替换图标的脚本
 
+## 界面预览
+
+![主界面](screenshots/gui-main.png)
+
+三个功能区：替换 VSCode 图标、替换 HTML 文件图标、自定义资源替换（配置白名单 + 任务预览 + 一键执行）。
+详细用法、配置 schema 与维护说明见 [MAINTENANCE.md](MAINTENANCE.md)。
+
 ### 1. 替换 VSCode 图标
 
 用来替换的图标位置 `E:\备份文件\vsc 图标`
